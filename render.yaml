@@ -3,9 +3,6 @@ services:
     name: vertice-arcade
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
-    startCommand: npm start
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: ./node_modules/.bin/tsx server.ts
     healthCheckPath: /api/health
-    envVars:
-      - key: NODE_ENV
-        value: production
