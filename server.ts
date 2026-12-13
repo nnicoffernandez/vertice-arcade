@@ -1,0 +1,68 @@
+import dotenv from 'dotenv';
+import express from 'express';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Server as SocketIOServer } from 'socket.io';
+import type { ClientToServerEvents, ServerToClientEvents } from './src/shared/events.ts';
+import { RoomManager } from './server/roomManager.ts';
+import { registerSocketHandlers } from './server/socketHandlers.ts';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+async function startServer(): Promise<void> {
+  const app = express();
+  app.use(express.json());
+
+  const httpServer = http.createServer(app);
+  const io = new SocketIOServer<ClientToServerEvents, ServerToClientEvents>(httpServer, {
+    cors: {
+      origin: '*',
+      methods: ['GET', 'POST'],
+    },
+  });
+
+  const roomManager = new RoomManager();
+  registerSocketHandlers(io, roomManager);
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      activeRooms: roomManager.getActiveRoomCount(),
+      mode: 'online',
+    });
+  });
+
+  if (!IS_PRODUCTION) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR !== 'true',
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Vértice Arcade escuchando en el puerto ${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Error al iniciar el servidor:', err);
+  process.exit(1);
+});

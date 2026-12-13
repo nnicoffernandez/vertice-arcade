@@ -1,0 +1,6 @@
+{
+  "name": "Vértice Arcade",
+  "description": "Plataforma web multijugador en tiempo real donde tu TV o computadora es la consola y hasta 8 celulares funcionan como controles inalámbricos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
