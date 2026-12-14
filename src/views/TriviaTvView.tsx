@@ -650,11 +650,11 @@ export function TriviaTvView({
 
         {/* ================= FASE PODIUM ================= */}
         {trivia.phase === 'PODIUM' && (
-          <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center space-y-8">
+          <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center space-y-6">
             <div className="text-center">
               <p className="text-xs font-semibold text-amber-400">Partida finalizada</p>
               <h1 className="mt-1 font-display text-4xl font-bold text-slate-50 sm:text-5xl">
-                Podio de Mente Maestra
+                Podio y tabla final
               </h1>
             </div>
 
@@ -666,16 +666,26 @@ export function TriviaTvView({
                     return <div key={`empty-pod-${standingIdx}`} className="hidden md:block" />;
                   }
                   const isFirst = player.rank === 1;
+                  const isSecond = player.rank === 2;
+                  const rankAccentClass = isFirst
+                    ? 'text-amber-400'
+                    : isSecond
+                      ? 'text-slate-200'
+                      : 'text-orange-300';
+                  const cardBorderClass = isFirst
+                    ? 'border-amber-400 bg-[#181E2B] md:min-h-[250px]'
+                    : isSecond
+                      ? 'border-slate-300/35 bg-[#121620] md:min-h-[215px]'
+                      : 'border-orange-400/35 bg-[#121620] md:min-h-[195px]';
+
                   return (
                     <div
                       key={player.playerId}
-                      className={`flex flex-col items-center rounded-2xl border p-6 text-center ${
-                        isFirst
-                          ? 'border-amber-400 bg-[#181E2B] md:min-h-[260px] justify-center'
-                          : 'border-white/10 bg-[#121620] md:min-h-[210px] justify-center'
-                      }`}
+                      className={`flex flex-col items-center justify-center rounded-2xl border p-6 text-center ${cardBorderClass}`}
                     >
-                      <div className="mb-3 inline-flex items-center gap-1.5 font-mono text-sm font-bold text-amber-400">
+                      <div
+                        className={`mb-3 inline-flex items-center gap-1.5 font-mono text-sm font-bold ${rankAccentClass}`}
+                      >
                         {isFirst ? <Trophy className="h-5 w-5" /> : <Award className="h-5 w-5" />}
                         <span>{player.rank}.º Puesto</span>
                       </div>
@@ -688,7 +698,9 @@ export function TriviaTvView({
                       <h2 className="mt-3 font-display text-xl font-bold text-slate-50">
                         {player.nickname}
                       </h2>
-                      <p className="mt-1 font-mono text-2xl font-bold text-amber-400 tabular-nums">
+                      <p
+                        className={`mt-1 font-mono text-2xl font-bold tabular-nums ${rankAccentClass}`}
+                      >
                         {player.score.toLocaleString('es-AR')} pts
                       </p>
                       <p className="mt-2 text-xs text-slate-400 tabular-nums">
@@ -704,27 +716,91 @@ export function TriviaTvView({
               </div>
             )}
 
-            {trivia.standings.length > 3 && (
-              <div className="rounded-2xl border border-white/10 bg-[#121620] p-5">
-                <h3 className="text-xs font-semibold text-slate-400">Clasificación completa</h3>
-                <div className="mt-3 divide-y divide-white/10">
-                  {trivia.standings.slice(3).map((row) => (
-                    <div
-                      key={row.playerId}
-                      className="flex items-center justify-between gap-3 py-2.5 text-sm"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="w-6 font-mono font-bold text-slate-400 tabular-nums">
-                          #{row.rank}
-                        </span>
-                        <span className="font-semibold text-slate-100">{row.nickname}</span>
-                      </div>
-                      <span className="font-mono font-bold text-slate-200 tabular-nums">
-                        {row.score.toLocaleString('es-AR')} pts ({row.correctCount}/
-                        {trivia.totalQuestions})
-                      </span>
-                    </div>
-                  ))}
+            {trivia.standings.length > 0 && (
+              <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#121620]">
+                <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+                  <h2 className="font-display text-base font-bold text-slate-100">
+                    Clasificación general
+                  </h2>
+                  <span className="font-mono text-xs text-slate-400 tabular-nums">
+                    {trivia.standings.length}{' '}
+                    {trivia.standings.length === 1 ? 'jugador' : 'jugadores'}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-white/10 bg-[#0E121B] text-xs font-semibold text-slate-400">
+                        <th className="px-5 py-3 w-20">Puesto</th>
+                        <th className="px-4 py-3">Jugador</th>
+                        <th className="px-4 py-3 text-right">Aciertos</th>
+                        <th className="hidden sm:table-cell px-4 py-3 text-right">Mejor racha</th>
+                        <th className="hidden md:table-cell px-4 py-3 text-right">Vel. prom.</th>
+                        <th className="px-5 py-3 text-right">Puntaje</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {trivia.standings.map((row) => {
+                        const isPodium = row.rank <= 3;
+                        const rankColor =
+                          row.rank === 1
+                            ? 'text-amber-400'
+                            : row.rank === 2
+                              ? 'text-slate-200'
+                              : row.rank === 3
+                                ? 'text-orange-300'
+                                : 'text-slate-400';
+
+                        return (
+                          <tr
+                            key={row.playerId}
+                            className={row.rank === 1 ? 'bg-amber-400/[0.06]' : undefined}
+                          >
+                            <td className={`px-5 py-3.5 font-mono font-bold tabular-nums ${rankColor}`}>
+                              #{row.rank}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <PlayerAvatarBadge
+                                  nickname={row.nickname}
+                                  colorHex={row.colorHex}
+                                  emblem={row.emblem}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-slate-100">
+                                    {row.nickname}
+                                  </p>
+                                  <p className="text-[11px] text-slate-400">
+                                    {isPodium ? 'Podio' : 'Participante'}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 text-right font-mono text-slate-200 tabular-nums">
+                              {row.correctCount}/{trivia.totalQuestions}
+                            </td>
+                            <td className="hidden sm:table-cell px-4 py-3.5 text-right font-mono text-slate-300 tabular-nums">
+                              {row.bestStreak}
+                            </td>
+                            <td className="hidden md:table-cell px-4 py-3.5 text-right font-mono text-slate-300 tabular-nums">
+                              {row.avgResponseMs !== null
+                                ? `${(row.avgResponseMs / 1000).toFixed(2)}s`
+                                : '—'}
+                            </td>
+                            <td
+                              className={`px-5 py-3.5 text-right font-mono font-bold tabular-nums ${
+                                row.rank === 1 ? 'text-amber-400' : 'text-slate-100'
+                              }`}
+                            >
+                              {row.score.toLocaleString('es-AR')} pts
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}

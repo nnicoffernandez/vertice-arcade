@@ -583,6 +583,66 @@ export function TriviaGameController({
               </div>
             </div>
 
+            {trivia.standings.length > 0 && (
+              <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#121620]">
+                <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                  <p className="font-display text-sm font-bold text-slate-100">
+                    Podio y tabla final
+                  </p>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {trivia.standings.length} jug.
+                  </span>
+                </div>
+                <div className="divide-y divide-white/10">
+                  {trivia.standings.map((row) => {
+                    const isSelf = row.playerId === currentPlayer.id;
+                    const rankClass =
+                      row.rank === 1
+                        ? 'text-amber-400'
+                        : row.rank === 2
+                          ? 'text-slate-200'
+                          : row.rank === 3
+                            ? 'text-orange-300'
+                            : 'text-slate-400';
+
+                    return (
+                      <div
+                        key={row.playerId}
+                        className={`flex items-center justify-between gap-3 px-4 py-2.5 text-xs ${
+                          isSelf ? 'bg-amber-400/10' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className={`w-6 font-mono font-bold tabular-nums ${rankClass}`}>
+                            #{row.rank}
+                          </span>
+                          <PlayerAvatarBadge
+                            nickname={row.nickname}
+                            colorHex={row.colorHex}
+                            emblem={row.emblem}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-slate-100">
+                              {row.nickname}
+                              {isSelf ? ' (Vos)' : ''}
+                            </p>
+                            <p className="text-[11px] text-slate-400 tabular-nums">
+                              {row.correctCount}/{trivia.totalQuestions} aciertos
+                              {row.rank <= 3 ? ' · Podio' : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <span className={`font-mono font-bold tabular-nums shrink-0 ${rankClass}`}>
+                          {row.score.toLocaleString('es-AR')} pts
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {currentPlayer.isHost && (
               <div className="space-y-2.5">
                 <button
