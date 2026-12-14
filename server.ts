@@ -38,6 +38,12 @@ async function startServer(): Promise<void> {
     onTriviaStateUpdated: (roomCode, trivia) => {
       io.to(roomCode).emit('trivia:state', trivia);
     },
+    onKartsStateUpdated: (roomCode, karts) => {
+      io.to(roomCode).emit('karts:state', karts);
+    },
+    onKartsFrameUpdated: (roomCode, frame) => {
+      io.to(roomCode).emit('karts:frame', frame);
+    },
     onRoomExpired: (closedCode, playerSocketIds) => {
       for (const targetId of playerSocketIds) {
         const targetSocket = io.sockets.sockets.get(targetId);

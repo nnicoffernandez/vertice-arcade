@@ -62,6 +62,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         if (result.room.activeControlTestLayout) {
           socket.emit('control:snapshot', roomManager.getControlSnapshotsForRoom(result.room.code));
         }
+        const kartsFrame = roomManager.getKartsFrameForRoom(result.room.code);
+        if (kartsFrame) {
+          socket.emit('karts:frame', kartsFrame);
+        }
       } catch {
         callback({ ok: false, error: 'No se pudo restaurar la pantalla principal.' });
       }
@@ -107,6 +111,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         if (result.room.activeControlTestLayout) {
           socket.emit('control:snapshot', roomManager.getControlSnapshotsForRoom(result.room.code));
         }
+        const kartsFrame = roomManager.getKartsFrameForRoom(result.room.code);
+        if (kartsFrame) {
+          socket.emit('karts:frame', kartsFrame);
+        }
       } catch {
         callback({ ok: false, error: 'Ocurrió un error al intentar unirse a la sala.' });
       }
@@ -146,6 +154,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         io.to(result.room.code).emit('room:state', result.room);
         if (result.room.activeControlTestLayout) {
           socket.emit('control:snapshot', roomManager.getControlSnapshotsForRoom(result.room.code));
+        }
+        const kartsFrame = roomManager.getKartsFrameForRoom(result.room.code);
+        if (kartsFrame) {
+          socket.emit('karts:frame', kartsFrame);
         }
       } catch {
         callback({
@@ -201,6 +213,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       callback({ ok: true });
       io.to(result.room.code).emit('room:state', result.room);
       io.to(result.room.code).emit('trivia:state', result.room.trivia);
+      io.to(result.room.code).emit('karts:state', result.room.karts);
     });
 
     socket.on('host:returnToLobby', (callback) => {
@@ -212,6 +225,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
 
       callback({ ok: true });
       io.to(result.room.code).emit('trivia:state', null);
+      io.to(result.room.code).emit('karts:state', null);
       io.to(result.room.code).emit('room:state', result.room);
     });
 
@@ -241,6 +255,26 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         Number(payload?.questionIndex),
         payload?.optionIndex,
       );
+      callback(result);
+    });
+
+    socket.on('karts:updateSetup', (payload, callback) => {
+      const result = roomManager.updateKartSetup(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('karts:updateConfig', (payload, callback) => {
+      const result = roomManager.updateKartConfig(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('karts:startRace', (callback) => {
+      const result = roomManager.startKartRace(socket.id);
+      callback(result);
+    });
+
+    socket.on('karts:playAgain', (payload, callback) => {
+      const result = roomManager.playKartAgain(socket.id, payload?.keepTrack ?? true);
       callback(result);
     });
 
@@ -343,7 +377,9 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       if (!result.ok) {
         return;
       }
-      io.to(result.roomCode).emit('control:snapshot', result.snapshots);
+      if (result.mode === 'TEST_BENCH') {
+        io.to(result.roomCode).emit('control:snapshot', result.snapshots);
+      }
     });
 
     socket.on('room:leave', () => {

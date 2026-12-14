@@ -10,19 +10,19 @@ import type { GameCatalogItem } from './types.ts';
 export const GAME_REGISTRY: readonly GameCatalogItem[] = [
   {
     id: 'apex-karts',
-    title: 'Apex Karts',
+    title: 'Vértice Karts',
     genre: 'carreras',
     genreLabel: 'Carreras de Karts',
     description:
-      'Compite hasta 8 jugadores en circuitos técnicos con derrapes, atajos de riesgo, cajas de objetos y clasificación en vivo.',
-    minPlayers: 2,
+      'Carreras arcade para hasta 8 jugadores con 4 karts distintos, 8 pilotos animales, 3 circuitos con atajos, derrapes y objetos.',
+    minPlayers: 1,
     maxPlayers: 8,
     durationLabel: '3–5 min por carrera',
     coverImage: '/src/assets/images/game_cover_karts_1797200712959.jpg',
     accentHex: '#F59E0B',
     controlLayout: 'KART_HORIZONTAL',
-    controlSummary: 'Volante táctil horizontal, acelerador, freno y botón de objeto especial.',
-    availability: 'COMING_STAGE_4',
+    controlSummary: 'Volante táctil horizontal, acelerador, freno/reversa, derrape y objeto especial.',
+    availability: 'PLAYABLE',
   },
   {
     id: 'mente-maestra',

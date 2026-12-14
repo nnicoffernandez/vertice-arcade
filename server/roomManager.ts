@@ -5,6 +5,14 @@ import type {
 } from '../src/shared/controlSchemas.ts';
 import type { ReconnectErrorCode } from '../src/shared/events.ts';
 import { getGameById } from '../src/shared/gameRegistry.ts';
+import type {
+  KartCharacterId,
+  KartColorId,
+  KartFrameState,
+  KartPublicState,
+  KartRaceConfig,
+  KartVehicleId,
+} from '../src/shared/karts/types.ts';
 import type { TriviaConfig, TriviaPublicState } from '../src/shared/triviaTypes.ts';
 import {
   DEFAULT_PLAYER_GRACE_MS,
@@ -19,6 +27,7 @@ import {
   type PlayerColorSlot,
   type RoomState,
 } from '../src/shared/types.ts';
+import { KartMatchEngine, type KartsTimingOptions } from './kartsEngine.ts';
 import { TriviaMatchEngine, type TriviaTimingOptions } from './triviaEngine.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -41,6 +50,7 @@ interface InternalRoom {
   activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
   usedTriviaQuestionIds: Set<string>;
   triviaEngine: TriviaMatchEngine | null;
+  kartsEngine: KartMatchEngine | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   controlSnapshots: Map<string, PlayerControlSnapshot>;
@@ -50,9 +60,12 @@ export interface RoomManagerOptions {
   playerGraceMs?: number;
   tvGraceMs?: number;
   triviaTimings?: TriviaTimingOptions;
+  kartsTimings?: KartsTimingOptions;
   onRoomUpdated?: (room: RoomState) => void;
   onControlSnapshotsUpdated?: (roomCode: string, snapshots: PlayerControlSnapshot[]) => void;
   onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
+  onKartsStateUpdated?: (roomCode: string, karts: KartPublicState | null) => void;
+  onKartsFrameUpdated?: (roomCode: string, frame: KartFrameState) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
@@ -65,21 +78,27 @@ export class RoomManager {
   private readonly playerGraceMs: number;
   private readonly tvGraceMs: number;
   private readonly triviaTimings?: TriviaTimingOptions;
+  private readonly kartsTimings?: KartsTimingOptions;
   private readonly onRoomUpdated?: (room: RoomState) => void;
   private readonly onControlSnapshotsUpdated?: (
     roomCode: string,
     snapshots: PlayerControlSnapshot[],
   ) => void;
   private readonly onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
+  private readonly onKartsStateUpdated?: (roomCode: string, karts: KartPublicState | null) => void;
+  private readonly onKartsFrameUpdated?: (roomCode: string, frame: KartFrameState) => void;
   private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
   constructor(options: RoomManagerOptions = {}) {
     this.playerGraceMs = options.playerGraceMs ?? DEFAULT_PLAYER_GRACE_MS;
     this.tvGraceMs = options.tvGraceMs ?? DEFAULT_TV_GRACE_MS;
     this.triviaTimings = options.triviaTimings;
+    this.kartsTimings = options.kartsTimings;
     this.onRoomUpdated = options.onRoomUpdated;
     this.onControlSnapshotsUpdated = options.onControlSnapshotsUpdated;
     this.onTriviaStateUpdated = options.onTriviaStateUpdated;
+    this.onKartsStateUpdated = options.onKartsStateUpdated;
+    this.onKartsFrameUpdated = options.onKartsFrameUpdated;
     this.onRoomExpired = options.onRoomExpired;
   }
 
@@ -107,6 +126,7 @@ export class RoomManager {
       activeControlTestLayout: null,
       usedTriviaQuestionIds: new Set(),
       triviaEngine: null,
+      kartsEngine: null,
       players: [],
       playerDisconnectTimers: new Map(),
       controlSnapshots: new Map(),
@@ -236,6 +256,7 @@ export class RoomManager {
           playerId: existingPlayer.id,
         });
         room.triviaEngine?.syncPlayers(room.players);
+        room.kartsEngine?.syncPlayers(room.players);
 
         return {
           ok: true,
@@ -296,6 +317,7 @@ export class RoomManager {
     room.players.push(player);
     this.socketToRoom.set(socketId, { code, role: 'PLAYER', playerId: player.id });
     room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -393,6 +415,7 @@ export class RoomManager {
       this.promoteNextHost(room);
     }
     room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -420,6 +443,7 @@ export class RoomManager {
 
     player.nickname = validation.nickname;
     room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
     return {
       ok: true,
       room: this.toPublicRoomState(room),
@@ -453,6 +477,7 @@ export class RoomManager {
     player.colorHex = chosenColor.hex;
     player.emblem = chosenColor.emblem;
     room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -509,6 +534,8 @@ export class RoomManager {
 
     room.triviaEngine?.dispose();
     room.triviaEngine = null;
+    room.kartsEngine?.dispose();
+    room.kartsEngine = null;
     room.activeControlTestLayout = null;
     room.controlSnapshots.clear();
     room.selectedGameId = game.id;
@@ -537,6 +564,33 @@ export class RoomManager {
           }
         },
       });
+    } else if (game.id === 'apex-karts') {
+      room.kartsEngine = new KartMatchEngine({
+        players: room.players,
+        timings: this.kartsTimings,
+        onStateChanged: (kartsState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'apex-karts') {
+            return;
+          }
+          room.status = kartsState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
+          this.onKartsStateUpdated?.(room.code, kartsState);
+          if (kartsState.phase === 'PODIUM') {
+            for (const p of room.players) {
+              const standing = kartsState.standings.find((s) => s.playerId === p.id);
+              if (standing) {
+                p.score = Math.max(20, (9 - standing.rank) * 100);
+              }
+            }
+            this.onRoomUpdated?.(this.toPublicRoomState(room));
+          }
+        },
+        onFrameTick: (frame) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'apex-karts') {
+            return;
+          }
+          this.onKartsFrameUpdated?.(room.code, frame);
+        },
+      });
     }
 
     return {
@@ -554,6 +608,8 @@ export class RoomManager {
     const { room } = auth;
     room.triviaEngine?.dispose();
     room.triviaEngine = null;
+    room.kartsEngine?.dispose();
+    room.kartsEngine = null;
     room.activeGameId = null;
     room.status = 'LOBBY';
 
@@ -629,6 +685,70 @@ export class RoomManager {
     return room.triviaEngine.submitAnswer(player.id, questionIndex, optionIndex);
   }
 
+  updateKartSetup(
+    socketId: string,
+    payload: {
+      characterId?: KartCharacterId;
+      vehicleId?: KartVehicleId;
+      kartColorId?: KartColorId;
+      ready?: boolean;
+    },
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'apex-karts' || !room.kartsEngine) {
+      return { ok: false, error: 'La partida de Vértice Karts no está abierta.' };
+    }
+    return room.kartsEngine.updatePlayerSetup(player.id, payload);
+  }
+
+  updateKartConfig(
+    socketId: string,
+    partial: Partial<KartRaceConfig>,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'apex-karts' || !auth.room.kartsEngine) {
+      return { ok: false, error: 'La partida de Vértice Karts no está abierta.' };
+    }
+    return auth.room.kartsEngine.updateConfig(partial);
+  }
+
+  startKartRace(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'apex-karts' || !auth.room.kartsEngine) {
+      return { ok: false, error: 'La partida de Vértice Karts no está abierta.' };
+    }
+    return auth.room.kartsEngine.startRace();
+  }
+
+  playKartAgain(
+    socketId: string,
+    keepTrack = true,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'apex-karts' || !auth.room.kartsEngine) {
+      return { ok: false, error: 'La partida de Vértice Karts no está abierta.' };
+    }
+    return auth.room.kartsEngine.playAgain(keepTrack);
+  }
+
+  getKartsFrameForRoom(code: string): KartFrameState | null {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    return room?.kartsEngine ? room.kartsEngine.getFrameState() : null;
+  }
+
   transferHost(
     socketId: string,
     targetPlayerId: string,
@@ -699,6 +819,7 @@ export class RoomManager {
       this.promoteNextHost(room);
     }
     room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -791,13 +912,22 @@ export class RoomManager {
   recordControlInput(
     socketId: string,
     payload: ControlInputPayload,
-  ): { ok: true; roomCode: string; snapshots: PlayerControlSnapshot[] } | { ok: false } {
+  ):
+    | { ok: true; mode: 'TEST_BENCH'; roomCode: string; snapshots: PlayerControlSnapshot[] }
+    | { ok: true; mode: 'GAME' }
+    | { ok: false } {
     const context = this.getPlayerContext(socketId);
     if (!context.ok) {
       return { ok: false };
     }
 
     const { room, player } = context;
+
+    if (room.activeGameId === 'apex-karts' && room.kartsEngine && payload.layout === 'KART_HORIZONTAL') {
+      const accepted = room.kartsEngine.receiveControlInput(player.id, payload);
+      return accepted ? { ok: true, mode: 'GAME' } : { ok: false };
+    }
+
     if (!room.activeControlTestLayout || room.activeControlTestLayout !== payload.layout) {
       return { ok: false };
     }
@@ -869,6 +999,7 @@ export class RoomManager {
 
     return {
       ok: true,
+      mode: 'TEST_BENCH',
       roomCode: room.code,
       snapshots: Array.from(room.controlSnapshots.values()),
     };
@@ -950,6 +1081,7 @@ export class RoomManager {
         this.promoteNextHost(currentRoom);
       }
       currentRoom.triviaEngine?.syncPlayers(currentRoom.players);
+      currentRoom.kartsEngine?.syncPlayers(currentRoom.players);
 
       this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
       if (removedSnapshot) {
@@ -962,6 +1094,7 @@ export class RoomManager {
 
     room.playerDisconnectTimers.set(player.id, timer);
     room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
 
     return { updatedRoom: this.toPublicRoomState(room) };
   }
@@ -1012,6 +1145,7 @@ export class RoomManager {
       this.promoteNextHost(room);
     }
     room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
 
     return {
       updatedRoom: this.toPublicRoomState(room),
@@ -1030,6 +1164,8 @@ export class RoomManager {
     for (const room of this.rooms.values()) {
       room.triviaEngine?.dispose();
       room.triviaEngine = null;
+      room.kartsEngine?.dispose();
+      room.kartsEngine = null;
       if (room.tvDisconnectTimer) {
         clearTimeout(room.tvDisconnectTimer);
       }
@@ -1045,6 +1181,8 @@ export class RoomManager {
   private destroyRoom(room: InternalRoom): string[] {
     room.triviaEngine?.dispose();
     room.triviaEngine = null;
+    room.kartsEngine?.dispose();
+    room.kartsEngine = null;
     if (room.tvDisconnectTimer) {
       clearTimeout(room.tvDisconnectTimer);
       room.tvDisconnectTimer = null;
@@ -1228,6 +1366,7 @@ export class RoomManager {
       activeGameId: room.activeGameId,
       activeControlTestLayout: room.activeControlTestLayout,
       trivia: room.triviaEngine ? room.triviaEngine.getPublicState() : null,
+      karts: room.kartsEngine ? room.kartsEngine.getPublicState() : null,
       tvConnected: room.tvConnected,
       locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,

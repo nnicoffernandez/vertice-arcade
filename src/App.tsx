@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
+import { KartsGameController } from './components/controllers/KartsGameController.tsx';
 import { TriviaGameController } from './components/controllers/TriviaGameController.tsx';
 import {
   clearPlayerSession,
@@ -16,10 +17,20 @@ import {
   type ControlInputPayload,
   type PlayerControlSnapshot,
 } from './shared/controlSchemas.ts';
+import type {
+  KartCharacterId,
+  KartColorId,
+  KartFrameState,
+  KartPublicState,
+  KartRaceConfig,
+  KartVehicleId,
+} from './shared/karts/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
 import { HomeView } from './views/HomeView.tsx';
 import { HostLobbyView } from './views/HostLobbyView.tsx';
+import { KartsTvView } from './views/KartsTvView.tsx';
+import { LocalMultiTestView } from './views/LocalMultiTestView.tsx';
 import { MobileJoinView } from './views/MobileJoinView.tsx';
 import { MobileLobbyView } from './views/MobileLobbyView.tsx';
 import { TriviaTvView } from './views/TriviaTvView.tsx';
@@ -34,8 +45,27 @@ function readJoinCodeFromUrl(): string {
   return (params.get('join') ?? '').trim().toUpperCase();
 }
 
+function readMultiTestFromUrl(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return new URLSearchParams(window.location.search).get('multi') === '1';
+}
+
+function clearJoinParamPreservingFlags(): void {
+  if (typeof window === 'undefined' || !window.location.search) {
+    return;
+  }
+  const params = new URLSearchParams(window.location.search);
+  params.delete('join');
+  const nextQuery = params.toString();
+  const nextUrl = nextQuery ? `${window.location.pathname}?${nextQuery}` : window.location.pathname;
+  window.history.replaceState({}, '', nextUrl);
+}
+
 export default function App() {
   const initialJoinCode = readJoinCodeFromUrl();
+  const [isMultiTestLab, setIsMultiTestLab] = useState<boolean>(readMultiTestFromUrl);
 
   const [view, setView] = useState<AppView>(initialJoinCode ? 'MOBILE_JOIN' : 'HOME');
   const [prefillCode, setPrefillCode] = useState<string>(initialJoinCode);
@@ -52,6 +82,8 @@ export default function App() {
   const roomRef = useRef<RoomState | null>(room);
   const playerIdRef = useRef<string | null>(currentPlayerId);
   const initialRecoveryDoneRef = useRef(false);
+  const latestKartsFrameRef = useRef<KartFrameState | null>(null);
+  const kartsFrameListenersRef = useRef<Set<(frame: KartFrameState) => void>>(new Set());
 
   viewRef.current = view;
   roomRef.current = room;
@@ -167,10 +199,14 @@ export default function App() {
       if (!updatedRoom.activeControlTestLayout) {
         setControlSnapshots([]);
       }
+      if (!updatedRoom.karts || updatedRoom.karts.phase === 'SETUP') {
+        latestKartsFrameRef.current = null;
+      }
       if (viewRef.current === 'MOBILE_LOBBY' && playerIdRef.current) {
         const stillExists = updatedRoom.players.some((p) => p.id === playerIdRef.current);
         if (!stillExists) {
           clearPlayerSession(true);
+          latestKartsFrameRef.current = null;
           setRoom(null);
           setControlSnapshots([]);
           setCurrentPlayerId(null);
@@ -188,9 +224,24 @@ export default function App() {
       setRoom((prev) => (prev ? { ...prev, trivia } : prev));
     };
 
+    const handleKartsState = (karts: KartPublicState | null) => {
+      if (!karts || karts.phase === 'SETUP') {
+        latestKartsFrameRef.current = null;
+      }
+      setRoom((prev) => (prev ? { ...prev, karts } : prev));
+    };
+
+    const handleKartsFrame = (frame: KartFrameState) => {
+      latestKartsFrameRef.current = frame;
+      for (const listener of kartsFrameListenersRef.current) {
+        listener(frame);
+      }
+    };
+
     const handleRoomClosed = (payload: { reason: string }) => {
       clearPlayerSession(true);
       clearTvSession();
+      latestKartsFrameRef.current = null;
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -200,6 +251,7 @@ export default function App() {
 
     const handleRoomKicked = (payload: { reason: string }) => {
       clearPlayerSession(true);
+      latestKartsFrameRef.current = null;
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -210,6 +262,7 @@ export default function App() {
     const handleSessionReplaced = (payload: { reason: string }) => {
       clearPlayerSession(false);
       clearTvSession();
+      latestKartsFrameRef.current = null;
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -221,6 +274,8 @@ export default function App() {
     socket.on('room:state', handleRoomState);
     socket.on('control:snapshot', handleControlSnapshot);
     socket.on('trivia:state', handleTriviaState);
+    socket.on('karts:state', handleKartsState);
+    socket.on('karts:frame', handleKartsFrame);
     socket.on('room:closed', handleRoomClosed);
     socket.on('room:kicked', handleRoomKicked);
     socket.on('session:replaced', handleSessionReplaced);
@@ -234,6 +289,8 @@ export default function App() {
       socket.off('room:state', handleRoomState);
       socket.off('control:snapshot', handleControlSnapshot);
       socket.off('trivia:state', handleTriviaState);
+      socket.off('karts:state', handleKartsState);
+      socket.off('karts:frame', handleKartsFrame);
       socket.off('room:closed', handleRoomClosed);
       socket.off('room:kicked', handleRoomKicked);
       socket.off('session:replaced', handleSessionReplaced);
@@ -253,12 +310,11 @@ export default function App() {
       }
       clearPlayerSession(false);
       saveTvSession({ roomCode: result.room.code, tvToken: result.tvToken });
+      latestKartsFrameRef.current = null;
       setRoom(result.room);
       setCurrentPlayerId(null);
       setView('HOST_LOBBY');
-      if (window.location.search) {
-        window.history.replaceState({}, '', window.location.pathname);
-      }
+      clearJoinParamPreservingFlags();
     });
   };
 
@@ -312,14 +368,13 @@ export default function App() {
     const socket = getSocket();
     socket.emit('room:leave');
     clearPlayerSession(true);
+    latestKartsFrameRef.current = null;
     setRoom(null);
     setControlSnapshots([]);
     setCurrentPlayerId(null);
     setErrorMessage(null);
     setView('HOME');
-    if (window.location.search) {
-      window.history.replaceState({}, '', window.location.pathname);
-    }
+    clearJoinParamPreservingFlags();
   };
 
   const handleSelectGame = (gameId: string) => {
@@ -513,6 +568,75 @@ export default function App() {
     });
   };
 
+  const handleUpdateKartSetup = (payload: {
+    characterId?: KartCharacterId;
+    vehicleId?: KartVehicleId;
+    kartColorId?: KartColorId;
+    ready?: boolean;
+  }) => {
+    const socket = getSocket();
+    socket.emit('karts:updateSetup', payload, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleUpdateKartConfig = (partial: Partial<KartRaceConfig>) => {
+    const socket = getSocket();
+    socket.emit('karts:updateConfig', partial, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleStartKartRace = () => {
+    const socket = getSocket();
+    socket.emit('karts:startRace', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handlePlayKartAgain = (keepTrack: boolean) => {
+    const socket = getSocket();
+    socket.emit('karts:playAgain', { keepTrack }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  if (isMultiTestLab) {
+    return (
+      <LocalMultiTestView
+        onExit={() => {
+          setIsMultiTestLab(false);
+          if (typeof window !== 'undefined') {
+            const params = new URLSearchParams(window.location.search);
+            params.delete('multi');
+            const nextQuery = params.toString();
+            window.history.replaceState(
+              {},
+              '',
+              nextQuery ? `${window.location.pathname}?${nextQuery}` : window.location.pathname,
+            );
+          }
+        }}
+      />
+    );
+  }
+
   if (view === 'HOST_LOBBY' && room) {
     if (room.activeGameId === 'mente-maestra' && room.trivia) {
       return (
@@ -524,6 +648,22 @@ export default function App() {
           onStartMatch={handleStartTriviaMatch}
           onNextPhase={handleNextTriviaPhase}
           onPlayAgain={handlePlayTriviaAgain}
+          onReturnToLobby={handleReturnToLobby}
+        />
+      );
+    }
+
+    if (room.activeGameId === 'apex-karts' && room.karts) {
+      return (
+        <KartsTvView
+          room={room}
+          karts={room.karts}
+          latestFrameRef={latestKartsFrameRef}
+          frameListenerSet={kartsFrameListenersRef}
+          actionError={errorMessage}
+          onUpdateConfig={handleUpdateKartConfig}
+          onStartRace={handleStartKartRace}
+          onPlayAgain={handlePlayKartAgain}
           onReturnToLobby={handleReturnToLobby}
         />
       );
@@ -561,6 +701,26 @@ export default function App() {
             onPlayAgain={handlePlayTriviaAgain}
             onReturnToLobby={handleReturnToLobby}
             onSubmitAnswer={handleSubmitTriviaAnswer}
+          />
+        );
+      }
+
+      if (room.activeGameId === 'apex-karts' && room.karts) {
+        return (
+          <KartsGameController
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            karts={room.karts}
+            latestFrameRef={latestKartsFrameRef}
+            frameListenerSet={kartsFrameListenersRef}
+            isConnected={socketStatus === 'connected'}
+            actionError={errorMessage}
+            onUpdateSetup={handleUpdateKartSetup}
+            onUpdateConfig={handleUpdateKartConfig}
+            onStartRace={handleStartKartRace}
+            onPlayAgain={handlePlayKartAgain}
+            onReturnToLobby={handleReturnToLobby}
+            onSendInput={handleSendControlInput}
           />
         );
       }
@@ -625,6 +785,12 @@ export default function App() {
     <HomeView
       onCreateRoom={handleCreateRoom}
       onOpenJoin={handleOpenJoin}
+      onOpenMultiTestLab={() => {
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, '', `${window.location.pathname}?multi=1`);
+        }
+        setIsMultiTestLab(true);
+      }}
       isCreatingRoom={isCreatingRoom || isRecoveringSession}
       errorMessage={errorMessage}
     />

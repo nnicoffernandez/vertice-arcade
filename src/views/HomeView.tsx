@@ -7,6 +7,7 @@ import { getGameCatalog } from '../shared/gameRegistry.ts';
 interface HomeViewProps {
   onCreateRoom: () => void;
   onOpenJoin: (prefillCode?: string) => void;
+  onOpenMultiTestLab?: () => void;
   isCreatingRoom: boolean;
   errorMessage: string | null;
 }
@@ -14,6 +15,7 @@ interface HomeViewProps {
 export function HomeView({
   onCreateRoom,
   onOpenJoin,
+  onOpenMultiTestLab,
   isCreatingRoom,
   errorMessage,
 }: HomeViewProps) {
@@ -294,8 +296,8 @@ export function HomeView({
                         <Gamepad2 className="h-4 w-4 text-slate-400 shrink-0" />
                         <span>{game.controlSummary}</span>
                       </span>
-                      <span className="font-medium text-slate-300 whitespace-nowrap shrink-0">
-                        Disponible en Etapa 4
+                      <span className="font-medium text-emerald-300 whitespace-nowrap shrink-0">
+                        {game.availability === 'PLAYABLE' ? 'Disponible ahora' : 'Próximamente'}
                       </span>
                     </div>
                   </div>
@@ -309,7 +311,18 @@ export function HomeView({
       <footer className="border-t border-white/10 bg-[#090B10]">
         <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-6 py-8 text-xs text-slate-500 sm:flex-row sm:items-center">
           <span>Vértice Arcade · Plataforma web multijugador online</span>
-          <span>Etapa 1 · Sistema de salas, QR y lobby para hasta 8 jugadores</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <span>2 juegos jugables · Salas online de hasta 8 jugadores</span>
+            {onOpenMultiTestLab && (
+              <button
+                type="button"
+                onClick={onOpenMultiTestLab}
+                className="text-slate-400 underline decoration-white/20 underline-offset-4 hover:text-amber-300 cursor-pointer"
+              >
+                Laboratorio multi-cliente
+              </button>
+            )}
+          </div>
         </div>
       </footer>
     </div>

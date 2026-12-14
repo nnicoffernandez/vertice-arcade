@@ -2,6 +2,14 @@ import type {
   ControlInputPayload,
   PlayerControlSnapshot,
 } from './controlSchemas.ts';
+import type {
+  KartCharacterId,
+  KartColorId,
+  KartFrameState,
+  KartPublicState,
+  KartRaceConfig,
+  KartVehicleId,
+} from './karts/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './types.ts';
 
@@ -98,6 +106,26 @@ export interface ClientToServerEvents {
     payload: { questionIndex: number; optionIndex: 0 | 1 | 2 | 3 },
     callback: (result: ActionResult) => void,
   ) => void;
+  'karts:updateSetup': (
+    payload: {
+      characterId?: KartCharacterId;
+      vehicleId?: KartVehicleId;
+      kartColorId?: KartColorId;
+      ready?: boolean;
+    },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'karts:updateConfig': (
+    payload: Partial<KartRaceConfig>,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'karts:startRace': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'karts:playAgain': (
+    payload: { keepTrack?: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -108,4 +136,6 @@ export interface ServerToClientEvents {
   'session:replaced': (payload: { reason: string }) => void;
   'control:snapshot': (snapshots: PlayerControlSnapshot[]) => void;
   'trivia:state': (trivia: TriviaPublicState | null) => void;
+  'karts:state': (karts: KartPublicState | null) => void;
+  'karts:frame': (frame: KartFrameState) => void;
 }

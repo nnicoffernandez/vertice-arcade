@@ -2,6 +2,8 @@ import { ArrowLeft, ArrowRight, Flame, RotateCcw, Smartphone, Sparkles } from 'l
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { triggerHaptic } from '../../services/haptics.ts';
 import type { ControlInputPayload, PlayerControlSnapshot } from '../../shared/controlSchemas.ts';
+import { getKartItemById } from '../../shared/karts/items.ts';
+import type { KartItemId } from '../../shared/karts/types.ts';
 
 type ActionButtonId = 'throttle' | 'brake' | 'drift' | 'item';
 
@@ -9,12 +11,16 @@ interface KartControllerProps {
   accentHex: string;
   hapticsEnabled: boolean;
   snapshot?: PlayerControlSnapshot;
+  heldItem?: KartItemId | null;
+  driftChargeTier?: 0 | 1 | 2 | 3;
   onSendInput: (payload: ControlInputPayload) => void;
 }
 
 export function KartController({
   accentHex,
   hapticsEnabled,
+  heldItem,
+  driftChargeTier = 0,
   onSendInput,
 }: KartControllerProps) {
   const [steer, setSteer] = useState<-1 | 0 | 1>(0);
@@ -40,6 +46,9 @@ export function KartController({
   });
   const seqRef = useRef(0);
   const itemTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const activeItemDef = heldItem ? getKartItemById(heldItem) : null;
+  const isRaceMode = heldItem !== undefined;
 
   useEffect(() => {
     const checkOrientation = () => {
@@ -145,7 +154,6 @@ export function KartController({
     if (relX > 0.55) {
       return 1;
     }
-    // En la franja central estrecha mantener dirección si ya venía girando, o elegir mitad
     return relX < 0.5 ? -1 : 1;
   };
 
@@ -213,8 +221,20 @@ export function KartController({
     syncActionsFromPointers(false);
   };
 
+  const driftActiveClass =
+    driftChargeTier === 3
+      ? 'scale-95 border-purple-300 bg-purple-500 text-white'
+      : driftChargeTier === 2
+        ? 'scale-95 border-amber-300 bg-amber-400 text-[#090B10]'
+        : drift
+          ? 'scale-95 border-sky-300 bg-sky-400 text-[#090B10]'
+          : 'border-white/15 bg-[#121620] text-sky-300';
+
   return (
-    <div className="flex flex-1 flex-col justify-between gap-3 p-3 sm:p-5 touch-none select-none">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="flex flex-1 flex-col justify-between gap-3 p-3 sm:p-5 touch-none select-none"
+    >
       {isPortrait && (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
           <Smartphone className="h-4 w-4 shrink-0 rotate-90" />
@@ -260,7 +280,7 @@ export function KartController({
           </div>
         </div>
 
-        {/* Zona derecha: Acelerar, Freno, Derrape y Objeto */}
+        {/* Zona derecha: Acelerar, Freno/Reversa, Derrape y Objeto */}
         <div className="md:col-span-6 flex flex-col gap-3">
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -271,12 +291,27 @@ export function KartController({
               onLostPointerCapture={handleActionPointerRelease}
               className={`flex min-h-[64px] items-center justify-center gap-2 rounded-2xl border px-4 py-3 font-display text-sm font-bold transition-transform touch-none select-none cursor-pointer ${
                 itemActive
-                  ? 'scale-95 border-amber-300 bg-amber-400 text-[#090B10]'
-                  : 'border-white/15 bg-[#121620] text-amber-300'
+                  ? 'scale-95 border-white bg-amber-400 text-[#090B10]'
+                  : activeItemDef
+                    ? 'border-white text-[#090B10]'
+                    : isRaceMode
+                      ? 'border-white/10 bg-[#121620] text-slate-500'
+                      : 'border-white/15 bg-[#121620] text-amber-300'
               }`}
+              style={
+                !itemActive && activeItemDef
+                  ? { backgroundColor: activeItemDef.accentHex, color: '#090B10' }
+                  : undefined
+              }
             >
-              <Sparkles className="h-5 w-5" />
-              <span>OBJETO</span>
+              <Sparkles className="h-5 w-5 shrink-0" />
+              <span className="truncate">
+                {activeItemDef
+                  ? activeItemDef.shortName
+                  : isRaceMode
+                    ? 'SIN OBJETO'
+                    : 'OBJETO'}
+              </span>
             </button>
 
             <button
@@ -285,14 +320,12 @@ export function KartController({
               onPointerUp={handleActionPointerRelease}
               onPointerCancel={handleActionPointerRelease}
               onLostPointerCapture={handleActionPointerRelease}
-              className={`flex min-h-[64px] items-center justify-center gap-2 rounded-2xl border px-4 py-3 font-display text-sm font-bold transition-transform touch-none select-none cursor-pointer ${
-                drift
-                  ? 'scale-95 border-sky-300 bg-sky-400 text-[#090B10]'
-                  : 'border-white/15 bg-[#121620] text-sky-300'
-              }`}
+              className={`flex min-h-[64px] items-center justify-center gap-2 rounded-2xl border px-4 py-3 font-display text-sm font-bold transition-transform touch-none select-none cursor-pointer ${driftActiveClass}`}
             >
               <Flame className="h-5 w-5" />
-              <span>DERRAPE</span>
+              <span>
+                {driftChargeTier > 0 ? `TURBO N${driftChargeTier}` : 'DERRAPE'}
+              </span>
             </button>
           </div>
 
@@ -310,7 +343,7 @@ export function KartController({
               }`}
             >
               <RotateCcw className="h-5 w-5" />
-              <span>FRENO</span>
+              <span>FRENO / REV</span>
             </button>
 
             <button

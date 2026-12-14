@@ -82,6 +82,7 @@ export const PLAYER_COLORS: readonly PlayerColorSlot[] = [
   },
 ] as const;
 
+import type { KartPublicState } from './karts/types.ts';
 import type { TriviaPublicState } from './triviaTypes.ts';
 
 export type RoomStatus = 'LOBBY' | 'IN_GAME' | 'RESULTS';
@@ -108,6 +109,7 @@ export interface RoomState {
   activeGameId: string | null;
   activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
   trivia: TriviaPublicState | null;
+  karts: KartPublicState | null;
   tvConnected: boolean;
   locked: boolean;
   players: Player[];

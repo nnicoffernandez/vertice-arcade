@@ -2,12 +2,20 @@
 
 Plataforma web multijugador en tiempo real exclusivamente online, donde una computadora, notebook o Smart TV actúa como pantalla principal y hasta 8 teléfonos celulares (Android o iPhone) funcionan como controles inalámbricos mediante código de sala o código QR.
 
-## Estado Actual del Desarrollo
+## Juegos Disponibles
 
-- **Etapa 1 (Completada)**: Plataforma principal, estética Neo-Arcade Oscuro para TV, creación de salas online con código único y código QR funcional, ingreso desde celulares, límite estricto de 8 jugadores por sala, sistema de anfitrión y catálogo inicial.
-- **Etapa 2 (Completada)**: Reconexión automática ante cortes de red, identificación persistente por token de sesión, recuperación tras recarga o cierre del navegador, control completo del anfitrión desde el celular (elegir juego, transferir anfitrión, bloquear sala, retirar jugadores, cerrar sala), transferencia determinista y limpieza automática de sesiones expiradas.
-- **Etapa 3 (Completada)**: Arquitectura reutilizable de controles táctiles (`ControlSchema` y `ControlRenderer`), mando horizontal multi-touch de carreras (`KART_HORIZONTAL`), mando de trivia con bloqueo de respuesta (`TRIVIA_OPTIONS`), mando direccional de acción/combate (`ACTION_COMBAT`), feedback háptico seguro y probador en vivo conectado a la pantalla principal.
-- **Etapa 4 — Parte 1 (En prueba)**: Videojuego completo **Mente Maestra (Trivia Multijugador estilo Kahoot)** con 154 preguntas verificables en 8 categorías, dificultad Media/Difícil/Experta, sistema anti-repetición por sala, puntuación por velocidad en milisegundos + rachas, gráficos de distribución en pantalla, audio sintetizado y podio final. Próximo: *Apex Karts*.
+1. **Mente Maestra (Trivia Multijugador)**:
+   - 154 preguntas verificables en 8 categorías con dificultad Media, Difícil y Experta.
+   - Puntaje por respuesta correcta, velocidad en milisegundos y racha, gráficos de distribución y podio final.
+
+2. **Vértice Karts (Carreras Arcade Multijugador hasta 8 jugadores)**:
+   - **Motor**: Simulación autoritativa en servidor a 30 Hz con renderizado fluido a 60 FPS en Phaser y audio sintetizado Web Audio API.
+   - **4 Vehículos diferenciados**: *Velocista*, *Ágil*, *Tanque* y *Equilibrado*, con física, peso, proporciones y chasis propios.
+   - **8 Corredores animales originales**: *Zorro*, *Gato*, *Conejo*, *Oso*, *Mapache*, *Panda*, *Perro* y *Pingüino*, integrados al volante con animaciones dinámicas.
+   - **8 Colores de carrocería exclusivos por sala** con bloqueo automático y liberación al salir o expirar sesión.
+   - **3 Circuitos completos**: *Costa Verde*, *Ciudad Neón* y *Montaña Extrema*, con atajos reales, rampas, pads de impulso, cajas de objetos, obstáculos y puntos de control ordenados anti-trampa.
+   - **4 Objetos especiales**: *Turbo Nitro*, *Escudo Protector*, *Mancha de Aceite* y *Pulso de Impacto*.
+   - **Derrape con Mini-Turbo** de 3 niveles de carga y controles táctiles horizontales multi-touch en el celular (`ACELERAR`, `FRENAR`, `DERRAPE`, `OBJETO` e `IZQUIERDA/DERECHA`).
 
 ---
 
@@ -17,6 +25,12 @@ Plataforma web multijugador en tiempo real exclusivamente online, donde una comp
 2. Descargá este proyecto en formato ZIP desde Google AI Studio y descomprimilo en una carpeta.
 3. En Windows, hacé **doble clic en `abrir-pc.bat`** (instala todo la primera vez y abre `http://localhost:3000` automáticamente en tu navegador).
    *(En Mac o Linux, abrí la terminal en la carpeta y ejecutá `npm install && npm run dev`)*.
+
+### Modo Laboratorio Local Multi-Cliente
+
+Para probar varias conexiones reales al mismo tiempo desde una sola computadora:
+- Abrí `http://localhost:3000/?multi=1` (o tocá **Laboratorio multi-cliente** en el pie de la portada).
+- Creá la sala en la pantalla superior y cargá el código para conectar hasta **8 clientes móviles independientes reales** por Socket.IO.
 
 ---
 
@@ -29,8 +43,7 @@ Google AI Studio bloquea con error 403/404 los accesos directos desde celulares 
 2. **Conectá a Render automáticamente con `render.yaml`**:
    - Entrá a [render.com](https://render.com) (plan gratuito).
    - Tocá **New + → Blueprint**, elegí tu repositorio de GitHub y confirmá **Apply**.
-   - Render lee `render.yaml` y configura todo solo (sin escribir comandos).
+   - Render lee `render.yaml` y configura todo solo (`npm install --include=dev && npm run build` + `npm start`).
 3. **Abrí tu web pública**:
-   - En ~2 minutos te dará un enlace fijo `https://vertice-arcade.onrender.com` (o similar) que funciona en tu PC, Smart TV y celulares sin errores 403/404.
-   - Cada vez que actualices los archivos en GitHub, Render actualizará tu página automáticamente.
+   - En ~2 minutos te dará un enlace fijo que funciona en tu PC, Smart TV y hasta 8 celulares reales en simultáneo.
    *(Nota: en el plan gratuito de Render el servidor entra en reposo tras 15 minutos sin uso y tarda ~30–50 segundos en despertar la primera vez que lo abrís).*

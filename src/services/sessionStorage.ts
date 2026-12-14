@@ -17,6 +17,16 @@ export interface SavedTvSession {
   savedAt: number;
 }
 
+function isEphemeralStorageMode(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return new URLSearchParams(window.location.search).get('ephemeral') === '1';
+}
+
+let ephemeralPlayerSession: SavedPlayerSession | null = null;
+let ephemeralTvSession: SavedTvSession | null = null;
+
 export function savePlayerSession(session: Omit<SavedPlayerSession, 'savedAt'>): void {
   if (typeof window === 'undefined') {
     return;
@@ -25,6 +35,10 @@ export function savePlayerSession(session: Omit<SavedPlayerSession, 'savedAt'>):
     ...session,
     savedAt: Date.now(),
   };
+  if (isEphemeralStorageMode()) {
+    ephemeralPlayerSession = payload;
+    return;
+  }
   try {
     window.localStorage.setItem(PLAYER_SESSION_KEY, JSON.stringify(payload));
     window.sessionStorage.setItem(PLAYER_TAB_KEY, '1');
@@ -36,6 +50,14 @@ export function savePlayerSession(session: Omit<SavedPlayerSession, 'savedAt'>):
 export function getSavedPlayerSession(): SavedPlayerSession | null {
   if (typeof window === 'undefined') {
     return null;
+  }
+  if (isEphemeralStorageMode()) {
+    if (!ephemeralPlayerSession) return null;
+    if (Date.now() - ephemeralPlayerSession.savedAt > SESSION_MAX_AGE_MS) {
+      ephemeralPlayerSession = null;
+      return null;
+    }
+    return ephemeralPlayerSession;
   }
   try {
     const raw = window.localStorage.getItem(PLAYER_SESSION_KEY);
@@ -60,6 +82,9 @@ export function hasActivePlayerTabMarker(): boolean {
   if (typeof window === 'undefined') {
     return false;
   }
+  if (isEphemeralStorageMode()) {
+    return Boolean(ephemeralPlayerSession);
+  }
   try {
     return window.sessionStorage.getItem(PLAYER_TAB_KEY) === '1';
   } catch {
@@ -69,6 +94,10 @@ export function hasActivePlayerTabMarker(): boolean {
 
 export function clearPlayerSession(clearLocalStorage = true): void {
   if (typeof window === 'undefined') {
+    return;
+  }
+  if (isEphemeralStorageMode()) {
+    ephemeralPlayerSession = null;
     return;
   }
   try {
@@ -89,6 +118,10 @@ export function saveTvSession(session: Omit<SavedTvSession, 'savedAt'>): void {
     ...session,
     savedAt: Date.now(),
   };
+  if (isEphemeralStorageMode()) {
+    ephemeralTvSession = payload;
+    return;
+  }
   try {
     window.sessionStorage.setItem(TV_SESSION_KEY, JSON.stringify(payload));
   } catch {
@@ -99,6 +132,14 @@ export function saveTvSession(session: Omit<SavedTvSession, 'savedAt'>): void {
 export function getSavedTvSession(): SavedTvSession | null {
   if (typeof window === 'undefined') {
     return null;
+  }
+  if (isEphemeralStorageMode()) {
+    if (!ephemeralTvSession) return null;
+    if (Date.now() - ephemeralTvSession.savedAt > SESSION_MAX_AGE_MS) {
+      ephemeralTvSession = null;
+      return null;
+    }
+    return ephemeralTvSession;
   }
   try {
     const raw = window.sessionStorage.getItem(TV_SESSION_KEY);
@@ -121,6 +162,10 @@ export function getSavedTvSession(): SavedTvSession | null {
 
 export function clearTvSession(): void {
   if (typeof window === 'undefined') {
+    return;
+  }
+  if (isEphemeralStorageMode()) {
+    ephemeralTvSession = null;
     return;
   }
   try {
