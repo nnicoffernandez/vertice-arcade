@@ -103,6 +103,7 @@ export interface RoomState {
   status: RoomStatus;
   createdAt: number;
   selectedGameId: string | null;
+  activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
   tvConnected: boolean;
   locked: boolean;
   players: Player[];

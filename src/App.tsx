@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
 import {
   clearPlayerSession,
   clearTvSession,
@@ -8,8 +9,13 @@ import {
   savePlayerSession,
   saveTvSession,
 } from './services/sessionStorage.ts';
-import { getSocket } from './services/socket.ts';
-import type { Player, RoomState } from './shared/types.ts';
+import { getSocket, useSocketStatus } from './services/socket.ts';
+import {
+  getControlSchemaForLayout,
+  type ControlInputPayload,
+  type PlayerControlSnapshot,
+} from './shared/controlSchemas.ts';
+import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
 import { HomeView } from './views/HomeView.tsx';
 import { HostLobbyView } from './views/HostLobbyView.tsx';
 import { MobileJoinView } from './views/MobileJoinView.tsx';
@@ -36,6 +42,8 @@ export default function App() {
   const [isJoiningRoom, setIsJoiningRoom] = useState(false);
   const [isRecoveringSession, setIsRecoveringSession] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [controlSnapshots, setControlSnapshots] = useState<PlayerControlSnapshot[]>([]);
+  const socketStatus = useSocketStatus();
 
   const viewRef = useRef<AppView>(view);
   const roomRef = useRef<RoomState | null>(room);
@@ -153,11 +161,15 @@ export default function App() {
 
     const handleRoomState = (updatedRoom: RoomState) => {
       setRoom(updatedRoom);
+      if (!updatedRoom.activeControlTestLayout) {
+        setControlSnapshots([]);
+      }
       if (viewRef.current === 'MOBILE_LOBBY' && playerIdRef.current) {
         const stillExists = updatedRoom.players.some((p) => p.id === playerIdRef.current);
         if (!stillExists) {
           clearPlayerSession(true);
           setRoom(null);
+          setControlSnapshots([]);
           setCurrentPlayerId(null);
           setView('MOBILE_JOIN');
           setErrorMessage('Tu sesión en la sala expiró.');
@@ -165,10 +177,15 @@ export default function App() {
       }
     };
 
+    const handleControlSnapshot = (snapshots: PlayerControlSnapshot[]) => {
+      setControlSnapshots(snapshots);
+    };
+
     const handleRoomClosed = (payload: { reason: string }) => {
       clearPlayerSession(true);
       clearTvSession();
       setRoom(null);
+      setControlSnapshots([]);
       setCurrentPlayerId(null);
       setView(viewRef.current === 'HOST_LOBBY' ? 'HOME' : 'MOBILE_JOIN');
       setErrorMessage(payload.reason);
@@ -177,6 +194,7 @@ export default function App() {
     const handleRoomKicked = (payload: { reason: string }) => {
       clearPlayerSession(true);
       setRoom(null);
+      setControlSnapshots([]);
       setCurrentPlayerId(null);
       setView('MOBILE_JOIN');
       setErrorMessage(payload.reason);
@@ -186,6 +204,7 @@ export default function App() {
       clearPlayerSession(false);
       clearTvSession();
       setRoom(null);
+      setControlSnapshots([]);
       setCurrentPlayerId(null);
       setView('HOME');
       setErrorMessage(payload.reason);
@@ -193,6 +212,7 @@ export default function App() {
 
     socket.on('connect', handleConnect);
     socket.on('room:state', handleRoomState);
+    socket.on('control:snapshot', handleControlSnapshot);
     socket.on('room:closed', handleRoomClosed);
     socket.on('room:kicked', handleRoomKicked);
     socket.on('session:replaced', handleSessionReplaced);
@@ -204,6 +224,7 @@ export default function App() {
     return () => {
       socket.off('connect', handleConnect);
       socket.off('room:state', handleRoomState);
+      socket.off('control:snapshot', handleControlSnapshot);
       socket.off('room:closed', handleRoomClosed);
       socket.off('room:kicked', handleRoomKicked);
       socket.off('session:replaced', handleSessionReplaced);
@@ -272,6 +293,7 @@ export default function App() {
     socket.emit('room:close');
     clearTvSession();
     setRoom(null);
+    setControlSnapshots([]);
     setCurrentPlayerId(null);
     setErrorMessage(null);
     setView('HOME');
@@ -282,6 +304,7 @@ export default function App() {
     socket.emit('room:leave');
     clearPlayerSession(true);
     setRoom(null);
+    setControlSnapshots([]);
     setCurrentPlayerId(null);
     setErrorMessage(null);
     setView('HOME');
@@ -375,11 +398,43 @@ export default function App() {
     });
   };
 
+  const handleSetControlTestLayout = (
+    layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null,
+  ) => {
+    const socket = getSocket();
+    socket.emit('host:setControlTestLayout', { layout }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleResetControlTestInputs = () => {
+    const socket = getSocket();
+    socket.emit('host:resetControlTestInputs', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleSendControlInput = (payload: ControlInputPayload) => {
+    const socket = getSocket();
+    socket.emit('control:input', payload);
+  };
+
   if (view === 'HOST_LOBBY' && room) {
     return (
       <HostLobbyView
         room={room}
+        controlSnapshots={controlSnapshots}
         onSelectGame={handleSelectGame}
+        onSetControlTestLayout={handleSetControlTestLayout}
+        onResetControlTestInputs={handleResetControlTestInputs}
         onSetRoomLock={handleSetRoomLock}
         onCloseRoom={handleCloseRoom}
       />
@@ -389,6 +444,27 @@ export default function App() {
   if (view === 'MOBILE_LOBBY' && room && currentPlayerId) {
     const currentPlayer: Player | undefined = room.players.find((p) => p.id === currentPlayerId);
     if (currentPlayer) {
+      const activeSchema = room.activeControlTestLayout
+        ? getControlSchemaForLayout(room.activeControlTestLayout)
+        : null;
+
+      if (activeSchema) {
+        const mySnapshot = controlSnapshots.find((s) => s.playerId === currentPlayer.id);
+        return (
+          <ControlRenderer
+            schema={activeSchema}
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            snapshot={mySnapshot}
+            isConnected={socketStatus === 'connected'}
+            onSendInput={handleSendControlInput}
+            onExitToLobby={
+              currentPlayer.isHost ? () => handleSetControlTestLayout(null) : undefined
+            }
+          />
+        );
+      }
+
       return (
         <MobileLobbyView
           room={room}
@@ -397,6 +473,7 @@ export default function App() {
           onUpdateNickname={handleUpdateNickname}
           onUpdateColor={handleUpdateColor}
           onSelectGame={handleSelectGame}
+          onSetControlTestLayout={handleSetControlTestLayout}
           onTransferHost={handleTransferHost}
           onKickPlayer={handleKickPlayer}
           onSetRoomLock={handleSetRoomLock}

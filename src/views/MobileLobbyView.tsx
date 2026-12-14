@@ -20,6 +20,7 @@ import {
   MAX_NICKNAME_LENGTH,
   MIN_NICKNAME_LENGTH,
   PLAYER_COLORS,
+  type ControlLayoutType,
   type Player,
   type RoomState,
 } from '../shared/types.ts';
@@ -31,6 +32,7 @@ interface MobileLobbyViewProps {
   onUpdateNickname: (nickname: string) => void;
   onUpdateColor: (colorId: string) => void;
   onSelectGame: (gameId: string) => void;
+  onSetControlTestLayout: (layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null) => void;
   onTransferHost: (targetPlayerId: string) => void;
   onKickPlayer: (targetPlayerId: string) => void;
   onSetRoomLock: (locked: boolean) => void;
@@ -45,6 +47,7 @@ export function MobileLobbyView({
   onUpdateNickname,
   onUpdateColor,
   onSelectGame,
+  onSetControlTestLayout,
   onTransferHost,
   onKickPlayer,
   onSetRoomLock,
@@ -282,6 +285,35 @@ export function MobileLobbyView({
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="mt-4 border-t border-white/10 pt-4">
+                <p className="text-xs font-medium text-slate-400">
+                  Probar mandos táctiles en celulares (Etapa 3)
+                </p>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSetControlTestLayout('KART_HORIZONTAL')}
+                    className="min-h-[44px] rounded-xl border border-white/15 bg-[#090B10] px-2 py-2 text-xs font-semibold text-slate-200 hover:border-amber-400/50 cursor-pointer"
+                  >
+                    Carreras
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetControlTestLayout('TRIVIA_OPTIONS')}
+                    className="min-h-[44px] rounded-xl border border-white/15 bg-[#090B10] px-2 py-2 text-xs font-semibold text-slate-200 hover:border-amber-400/50 cursor-pointer"
+                  >
+                    Trivia
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetControlTestLayout('ACTION_COMBAT')}
+                    className="min-h-[44px] rounded-xl border border-white/15 bg-[#090B10] px-2 py-2 text-xs font-semibold text-slate-200 hover:border-amber-400/50 cursor-pointer"
+                  >
+                    Acción
+                  </button>
+                </div>
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-2.5 border-t border-white/10 pt-4 sm:grid-cols-2">

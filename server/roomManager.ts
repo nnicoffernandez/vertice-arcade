@@ -1,4 +1,8 @@
 import crypto from 'node:crypto';
+import type {
+  ControlInputPayload,
+  PlayerControlSnapshot,
+} from '../src/shared/controlSchemas.ts';
 import type { ReconnectErrorCode } from '../src/shared/events.ts';
 import { getGameById } from '../src/shared/gameRegistry.ts';
 import {
@@ -9,6 +13,7 @@ import {
   MIN_NICKNAME_LENGTH,
   PLAYER_COLORS,
   ROOM_CODE_LENGTH,
+  type ControlLayoutType,
   type Player,
   type PlayerColorSlot,
   type RoomState,
@@ -30,14 +35,17 @@ interface InternalRoom {
   status: 'LOBBY' | 'IN_GAME' | 'RESULTS';
   createdAt: number;
   selectedGameId: string | null;
+  activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
+  controlSnapshots: Map<string, PlayerControlSnapshot>;
 }
 
 export interface RoomManagerOptions {
   playerGraceMs?: number;
   tvGraceMs?: number;
   onRoomUpdated?: (room: RoomState) => void;
+  onControlSnapshotsUpdated?: (roomCode: string, snapshots: PlayerControlSnapshot[]) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
@@ -50,17 +58,27 @@ export class RoomManager {
   private readonly playerGraceMs: number;
   private readonly tvGraceMs: number;
   private readonly onRoomUpdated?: (room: RoomState) => void;
+  private readonly onControlSnapshotsUpdated?: (
+    roomCode: string,
+    snapshots: PlayerControlSnapshot[],
+  ) => void;
   private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
   constructor(options: RoomManagerOptions = {}) {
     this.playerGraceMs = options.playerGraceMs ?? DEFAULT_PLAYER_GRACE_MS;
     this.tvGraceMs = options.tvGraceMs ?? DEFAULT_TV_GRACE_MS;
     this.onRoomUpdated = options.onRoomUpdated;
+    this.onControlSnapshotsUpdated = options.onControlSnapshotsUpdated;
     this.onRoomExpired = options.onRoomExpired;
   }
 
-  createRoom(hostTvSocketId: string): { room: RoomState; tvToken: string } {
-    this.leaveExplicitly(hostTvSocketId);
+  createRoom(hostTvSocketId: string): {
+    room: RoomState;
+    tvToken: string;
+    previousRoomUpdate?: RoomState;
+    closedPreviousRoom?: { code: string; playerSocketIds: string[] };
+  } {
+    const previousLeave = this.leaveExplicitly(hostTvSocketId);
 
     const code = this.generateUniqueCode();
     const tvToken = crypto.randomUUID();
@@ -74,13 +92,25 @@ export class RoomManager {
       status: 'LOBBY',
       createdAt: Date.now(),
       selectedGameId: 'apex-karts',
+      activeControlTestLayout: null,
       players: [],
       playerDisconnectTimers: new Map(),
+      controlSnapshots: new Map(),
     };
 
     this.rooms.set(code, room);
     this.socketToRoom.set(hostTvSocketId, { code, role: 'TV' });
-    return { room: this.toPublicRoomState(room), tvToken };
+    return {
+      room: this.toPublicRoomState(room),
+      tvToken,
+      previousRoomUpdate: previousLeave.updatedRoom,
+      closedPreviousRoom: previousLeave.closedRoomCode
+        ? {
+            code: previousLeave.closedRoomCode,
+            playerSocketIds: previousLeave.closedPlayerSocketIds ?? [],
+          }
+        : undefined,
+    };
   }
 
   reconnectHost(
@@ -129,7 +159,15 @@ export class RoomManager {
     preferredColorId?: string,
     previousSessionToken?: string,
   ):
-    | { ok: true; room: RoomState; player: Player; sessionToken: string; replacedSocketId?: string }
+    | {
+        ok: true;
+        room: RoomState;
+        player: Player;
+        sessionToken: string;
+        replacedSocketId?: string;
+        previousRoomUpdate?: RoomState;
+        closedPreviousRoom?: { code: string; playerSocketIds: string[] };
+      }
     | { ok: false; error: string } {
     const code = rawCode.trim().toUpperCase();
     const room = this.rooms.get(code);
@@ -159,7 +197,7 @@ export class RoomManager {
           room.playerDisconnectTimers.delete(existingPlayer.id);
         }
 
-        this.leaveExplicitly(socketId);
+        const previousLeave = this.leaveExplicitly(socketId);
 
         existingPlayer.socketId = socketId;
         existingPlayer.nickname = nicknameCheck.nickname;
@@ -189,6 +227,13 @@ export class RoomManager {
           room: this.toPublicRoomState(room),
           player: this.toPublicPlayer(existingPlayer),
           sessionToken: existingPlayer.sessionToken,
+          previousRoomUpdate: previousLeave.updatedRoom,
+          closedPreviousRoom: previousLeave.closedRoomCode
+            ? {
+                code: previousLeave.closedRoomCode,
+                playerSocketIds: previousLeave.closedPlayerSocketIds ?? [],
+              }
+            : undefined,
         };
       }
     }
@@ -212,7 +257,7 @@ export class RoomManager {
       return { ok: false, error: nicknameValidation.error };
     }
 
-    this.leaveExplicitly(socketId);
+    const previousLeave = this.leaveExplicitly(socketId);
 
     const color = this.pickAvailableColor(room.players, preferredColorId);
     const hasActiveHost = room.players.some((p) => p.isHost);
@@ -241,6 +286,13 @@ export class RoomManager {
       room: this.toPublicRoomState(room),
       player: this.toPublicPlayer(player),
       sessionToken,
+      previousRoomUpdate: previousLeave.updatedRoom,
+      closedPreviousRoom: previousLeave.closedRoomCode
+        ? {
+            code: previousLeave.closedRoomCode,
+            playerSocketIds: previousLeave.closedPlayerSocketIds ?? [],
+          }
+        : undefined,
     };
   }
 
@@ -475,6 +527,7 @@ export class RoomManager {
 
     const wasHost = target.isHost;
     room.players = room.players.filter((p) => p.id !== target.id);
+    room.controlSnapshots.delete(target.id);
     if (wasHost) {
       this.promoteNextHost(room);
     }
@@ -521,6 +574,144 @@ export class RoomManager {
       closedRoomCode: room.code,
       participantSocketIds,
     };
+  }
+
+  setControlTestLayout(
+    socketId: string,
+    layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null,
+  ): { ok: true; room: RoomState; snapshots: PlayerControlSnapshot[] } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    if (
+      layout !== null &&
+      layout !== 'KART_HORIZONTAL' &&
+      layout !== 'TRIVIA_OPTIONS' &&
+      layout !== 'ACTION_COMBAT'
+    ) {
+      return { ok: false, error: 'Esquema de control no válido.' };
+    }
+
+    auth.room.activeControlTestLayout = layout;
+    auth.room.controlSnapshots.clear();
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(auth.room),
+      snapshots: [],
+    };
+  }
+
+  resetControlTestInputs(
+    socketId: string,
+  ): { ok: true; roomCode: string; snapshots: PlayerControlSnapshot[] } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    auth.room.controlSnapshots.clear();
+    return {
+      ok: true,
+      roomCode: auth.room.code,
+      snapshots: [],
+    };
+  }
+
+  recordControlInput(
+    socketId: string,
+    payload: ControlInputPayload,
+  ): { ok: true; roomCode: string; snapshots: PlayerControlSnapshot[] } | { ok: false } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return { ok: false };
+    }
+
+    const { room, player } = context;
+    if (!room.activeControlTestLayout || room.activeControlTestLayout !== payload.layout) {
+      return { ok: false };
+    }
+
+    const existing = room.controlSnapshots.get(player.id);
+    if (existing && typeof payload.seq === 'number' && payload.seq < existing.lastSeq) {
+      return { ok: false };
+    }
+
+    const now = Date.now();
+
+    if (payload.layout === 'KART_HORIZONTAL') {
+      const steer = payload.steer === -1 || payload.steer === 1 ? payload.steer : 0;
+      const snapshot: PlayerControlSnapshot = {
+        playerId: player.id,
+        layout: 'KART_HORIZONTAL',
+        updatedAt: now,
+        lastSeq: payload.seq ?? 0,
+        kart: {
+          steer,
+          throttle: Boolean(payload.throttle),
+          brake: Boolean(payload.brake),
+          drift: Boolean(payload.drift),
+          itemPressedAt: payload.useItem ? now : existing?.kart?.itemPressedAt ?? null,
+        },
+      };
+      room.controlSnapshots.set(player.id, snapshot);
+    } else if (payload.layout === 'TRIVIA_OPTIONS') {
+      if (existing?.trivia?.locked) {
+        return { ok: false };
+      }
+      if (
+        payload.optionId !== 'A' &&
+        payload.optionId !== 'B' &&
+        payload.optionId !== 'C' &&
+        payload.optionId !== 'D'
+      ) {
+        return { ok: false };
+      }
+      const snapshot: PlayerControlSnapshot = {
+        playerId: player.id,
+        layout: 'TRIVIA_OPTIONS',
+        updatedAt: now,
+        lastSeq: payload.seq ?? 0,
+        trivia: {
+          selectedOptionId: payload.optionId,
+          locked: true,
+          answeredAt: now,
+        },
+      };
+      room.controlSnapshots.set(player.id, snapshot);
+    } else if (payload.layout === 'ACTION_COMBAT') {
+      const x = payload.x === -1 || payload.x === 1 ? payload.x : 0;
+      const y = payload.y === -1 || payload.y === 1 ? payload.y : 0;
+      const snapshot: PlayerControlSnapshot = {
+        playerId: player.id,
+        layout: 'ACTION_COMBAT',
+        updatedAt: now,
+        lastSeq: payload.seq ?? 0,
+        actionPad: {
+          x,
+          y,
+          primary: Boolean(payload.primary),
+          secondary: Boolean(payload.secondary),
+        },
+      };
+      room.controlSnapshots.set(player.id, snapshot);
+    }
+
+    return {
+      ok: true,
+      roomCode: room.code,
+      snapshots: Array.from(room.controlSnapshots.values()),
+    };
+  }
+
+  getControlSnapshotsForRoom(code: string): PlayerControlSnapshot[] {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    if (!room) {
+      return [];
+    }
+    return Array.from(room.controlSnapshots.values());
   }
 
   handleUnexpectedDisconnect(socketId: string): {
@@ -586,11 +777,18 @@ export class RoomManager {
 
       const wasHost = target.isHost;
       currentRoom.players = currentRoom.players.filter((p) => p.id !== player.id);
+      const removedSnapshot = currentRoom.controlSnapshots.delete(player.id);
       if (wasHost) {
         this.promoteNextHost(currentRoom);
       }
 
       this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
+      if (removedSnapshot) {
+        this.onControlSnapshotsUpdated?.(
+          currentRoom.code,
+          Array.from(currentRoom.controlSnapshots.values()),
+        );
+      }
     }, this.playerGraceMs);
 
     room.playerDisconnectTimers.set(player.id, timer);
@@ -638,6 +836,7 @@ export class RoomManager {
 
     const wasHost = leavingPlayer.isHost;
     room.players = room.players.filter((p) => p.id !== leavingPlayer.id);
+    room.controlSnapshots.delete(leavingPlayer.id);
 
     if (wasHost) {
       this.promoteNextHost(room);
@@ -851,6 +1050,7 @@ export class RoomManager {
       status: room.status,
       createdAt: room.createdAt,
       selectedGameId: room.selectedGameId,
+      activeControlTestLayout: room.activeControlTestLayout,
       tvConnected: room.tvConnected,
       locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,

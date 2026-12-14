@@ -1,4 +1,8 @@
-import type { Player, RoomState } from './types.ts';
+import type {
+  ControlInputPayload,
+  PlayerControlSnapshot,
+} from './controlSchemas.ts';
+import type { ControlLayoutType, Player, RoomState } from './types.ts';
 
 export type ActionResult<T = void> =
   | (T extends void ? { ok: true } : { ok: true } & T)
@@ -60,6 +64,14 @@ export interface ClientToServerEvents {
   'host:closeRoom': (
     callback: (result: ActionResult) => void,
   ) => void;
+  'host:setControlTestLayout': (
+    payload: { layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'host:resetControlTestInputs': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'control:input': (payload: ControlInputPayload) => void;
 }
 
 export interface ServerToClientEvents {
@@ -68,4 +80,5 @@ export interface ServerToClientEvents {
   'room:kicked': (payload: { reason: string }) => void;
   'player:updated': (player: Player) => void;
   'session:replaced': (payload: { reason: string }) => void;
+  'control:snapshot': (snapshots: PlayerControlSnapshot[]) => void;
 }

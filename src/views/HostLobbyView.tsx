@@ -1,20 +1,47 @@
-import { Crown, Gamepad2, Lock, LogOut, Sparkles, Unlock, Users, WifiOff } from 'lucide-react';
+import {
+  Crown,
+  Gamepad2,
+  Lock,
+  LogOut,
+  RotateCcw,
+  Sliders,
+  Sparkles,
+  Unlock,
+  Users,
+  WifiOff,
+} from 'lucide-react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
 import { QrCodeCard } from '../components/QrCodeCard.tsx';
 import { useSocketStatus } from '../services/socket.ts';
+import {
+  CONTROL_SCHEMA_PRESETS,
+  type PlayerControlSnapshot,
+} from '../shared/controlSchemas.ts';
 import { getGameById, getGameCatalog } from '../shared/gameRegistry.ts';
-import type { RoomState } from '../shared/types.ts';
+import type { ControlLayoutType, RoomState } from '../shared/types.ts';
 
 interface HostLobbyViewProps {
   room: RoomState;
+  controlSnapshots: PlayerControlSnapshot[];
   onSelectGame: (gameId: string) => void;
+  onSetControlTestLayout: (layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null) => void;
+  onResetControlTestInputs: () => void;
   onSetRoomLock: (locked: boolean) => void;
   onCloseRoom: () => void;
 }
 
+const CONTROL_LAYOUT_ORDER: readonly Exclude<ControlLayoutType, 'LOBBY_WAITING'>[] = [
+  'KART_HORIZONTAL',
+  'TRIVIA_OPTIONS',
+  'ACTION_COMBAT',
+];
+
 export function HostLobbyView({
   room,
+  controlSnapshots,
   onSelectGame,
+  onSetControlTestLayout,
+  onResetControlTestInputs,
   onSetRoomLock,
   onCloseRoom,
 }: HostLobbyViewProps) {
@@ -187,6 +214,128 @@ export function HostLobbyView({
             <div className="rounded-2xl border border-white/10 bg-[#121620] p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
+                  <Sliders className="h-5 w-5 text-amber-400" />
+                  <div>
+                    <h2 className="font-display text-xl font-bold text-slate-50">
+                      Probador de mandos en vivo
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Activá un esquema táctil para probar la respuesta real desde los celulares
+                      antes de los juegos de la Etapa 4.
+                    </p>
+                  </div>
+                </div>
+
+                {room.activeControlTestLayout && (
+                  <div className="flex items-center gap-2">
+                    {room.activeControlTestLayout === 'TRIVIA_OPTIONS' && (
+                      <button
+                        type="button"
+                        onClick={onResetControlTestInputs}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#181E2B] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400/50 cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Reiniciar respuestas</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSetControlTestLayout(null)}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/25 cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Volver celulares al lobby</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {CONTROL_LAYOUT_ORDER.map((layoutKey) => {
+                  const schema = CONTROL_SCHEMA_PRESETS[layoutKey];
+                  const isActive = room.activeControlTestLayout === layoutKey;
+                  return (
+                    <button
+                      key={layoutKey}
+                      type="button"
+                      onClick={() => onSetControlTestLayout(isActive ? null : layoutKey)}
+                      className={`rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                        isActive
+                          ? 'border-amber-400 bg-[#181E2B]'
+                          : 'border-white/10 bg-[#0E121B] hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-sm font-bold text-slate-100">
+                          {schema.title}
+                        </span>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            isActive ? 'text-amber-400' : 'text-slate-400'
+                          }`}
+                        >
+                          {isActive ? 'Activo' : 'Probar'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                        {schema.orientation === 'landscape'
+                          ? 'Horizontal recomendado'
+                          : 'Vertical u horizontal'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {room.activeControlTestLayout && (
+                <div className="mt-4 rounded-xl border border-white/10 bg-[#090B10] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">
+                      Señal recibida desde los celulares
+                    </span>
+                    <span className="font-mono text-[11px] text-amber-400 tabular-nums">
+                      {CONTROL_SCHEMA_PRESETS[room.activeControlTestLayout].title}
+                    </span>
+                  </div>
+
+                  {room.players.length === 0 ? (
+                    <p className="mt-3 text-xs text-slate-500">
+                      Conectá al menos un celular para ver sus pulsaciones en vivo aquí.
+                    </p>
+                  ) : (
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {room.players.map((player) => {
+                        const snap = controlSnapshots.find((s) => s.playerId === player.id);
+                        return (
+                          <div
+                            key={player.id}
+                            className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#121620] px-3 py-2.5"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <PlayerAvatarBadge
+                                nickname={player.nickname}
+                                colorHex={player.colorHex}
+                                emblem={player.emblem}
+                                size="sm"
+                              />
+                              <span className="truncate text-xs font-semibold text-slate-100">
+                                {player.nickname}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] text-slate-300 tabular-nums text-right">
+                              {formatSnapshotSummary(room.activeControlTestLayout!, snap)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-[#121620] p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
                   <Gamepad2 className="h-5 w-5 text-amber-400" />
                   <h2 className="font-display text-xl font-bold text-slate-50">
                     Catálogo de sala
@@ -275,4 +424,49 @@ export function HostLobbyView({
       </main>
     </div>
   );
+}
+
+function formatSnapshotSummary(
+  layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'>,
+  snapshot?: PlayerControlSnapshot,
+): string {
+  if (!snapshot || snapshot.layout !== layout) {
+    return 'Esperando toque...';
+  }
+
+  if (layout === 'KART_HORIZONTAL' && snapshot.kart) {
+    const parts: string[] = [];
+    if (snapshot.kart.steer === -1) parts.push('IZQ');
+    else if (snapshot.kart.steer === 1) parts.push('DER');
+    else parts.push('RECTO');
+
+    if (snapshot.kart.throttle) parts.push('ACELERA');
+    if (snapshot.kart.brake) parts.push('FRENA');
+    if (snapshot.kart.drift) parts.push('DERRAPA');
+    if (snapshot.kart.itemPressedAt && Date.now() - snapshot.kart.itemPressedAt < 900) {
+      parts.push('OBJETO');
+    }
+    return parts.join(' · ');
+  }
+
+  if (layout === 'TRIVIA_OPTIONS' && snapshot.trivia) {
+    return snapshot.trivia.selectedOptionId
+      ? `Eligió Opción ${snapshot.trivia.selectedOptionId}`
+      : 'Sin respuesta';
+  }
+
+  if (layout === 'ACTION_COMBAT' && snapshot.actionPad) {
+    const { x, y, primary, secondary } = snapshot.actionPad;
+    const dirs: string[] = [];
+    if (y === -1) dirs.push('ARRIBA');
+    if (y === 1) dirs.push('ABAJO');
+    if (x === -1) dirs.push('IZQ');
+    if (x === 1) dirs.push('DER');
+    if (dirs.length === 0) dirs.push('CENTRO');
+    if (primary) dirs.push('ACCIÓN');
+    if (secondary) dirs.push('HAB.');
+    return dirs.join(' · ');
+  }
+
+  return 'Esperando toque...';
 }

@@ -1,5 +1,6 @@
 import type { Server, Socket } from 'socket.io';
 import type { ClientToServerEvents, ServerToClientEvents } from '../src/shared/events.ts';
+import type { RoomState } from '../src/shared/types.ts';
 import type { RoomManager } from './roomManager.ts';
 
 type ArcadeServer = Server<ClientToServerEvents, ServerToClientEvents>;
@@ -10,11 +11,21 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
     socket.on('room:create', (callback) => {
       try {
         const previousCode = roomManager.getRoomCodeForSocket(socket.id);
-        if (previousCode) {
+        const { room, tvToken, previousRoomUpdate, closedPreviousRoom } =
+          roomManager.createRoom(socket.id);
+
+        if (previousCode && previousCode !== room.code) {
           void socket.leave(previousCode);
         }
 
-        const { room, tvToken } = roomManager.createRoom(socket.id);
+        notifyPreviousRoomTransition(
+          io,
+          roomManager,
+          room.code,
+          previousRoomUpdate,
+          closedPreviousRoom,
+        );
+
         void socket.join(room.code);
         callback({ ok: true, room, tvToken });
       } catch {
@@ -48,6 +59,9 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         void socket.join(result.room.code);
         callback({ ok: true, room: result.room });
         io.to(result.room.code).emit('room:state', result.room);
+        if (result.room.activeControlTestLayout) {
+          socket.emit('control:snapshot', roomManager.getControlSnapshotsForRoom(result.room.code));
+        }
       } catch {
         callback({ ok: false, error: 'No se pudo restaurar la pantalla principal.' });
       }
@@ -56,9 +70,6 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
     socket.on('room:join', (payload, callback) => {
       try {
         const previousCode = roomManager.getRoomCodeForSocket(socket.id);
-        if (previousCode) {
-          void socket.leave(previousCode);
-        }
 
         const result = roomManager.joinRoom(
           socket.id,
@@ -73,6 +84,18 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
           return;
         }
 
+        if (previousCode && previousCode !== result.room.code) {
+          void socket.leave(previousCode);
+        }
+
+        notifyPreviousRoomTransition(
+          io,
+          roomManager,
+          result.room.code,
+          result.previousRoomUpdate,
+          result.closedPreviousRoom,
+        );
+
         void socket.join(result.room.code);
         callback({
           ok: true,
@@ -81,6 +104,9 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
           sessionToken: result.sessionToken,
         });
         io.to(result.room.code).emit('room:state', result.room);
+        if (result.room.activeControlTestLayout) {
+          socket.emit('control:snapshot', roomManager.getControlSnapshotsForRoom(result.room.code));
+        }
       } catch {
         callback({ ok: false, error: 'Ocurrió un error al intentar unirse a la sala.' });
       }
@@ -118,6 +144,9 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
           sessionToken: result.sessionToken,
         });
         io.to(result.room.code).emit('room:state', result.room);
+        if (result.room.activeControlTestLayout) {
+          socket.emit('control:snapshot', roomManager.getControlSnapshotsForRoom(result.room.code));
+        }
       } catch {
         callback({
           ok: false,
@@ -192,6 +221,12 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
 
       callback({ ok: true });
       io.to(result.room.code).emit('room:state', result.room);
+      if (result.room.activeControlTestLayout) {
+        io.to(result.room.code).emit(
+          'control:snapshot',
+          roomManager.getControlSnapshotsForRoom(result.room.code),
+        );
+      }
     });
 
     socket.on('host:setRoomLock', (payload, callback) => {
@@ -222,6 +257,40 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
           void targetSocket.leave(result.closedRoomCode);
         }
       }
+    });
+
+    socket.on('host:setControlTestLayout', (payload, callback) => {
+      const result = roomManager.setControlTestLayout(socket.id, payload?.layout ?? null);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+      io.to(result.room.code).emit('control:snapshot', result.snapshots);
+    });
+
+    socket.on('host:resetControlTestInputs', (callback) => {
+      const result = roomManager.resetControlTestInputs(socket.id);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      callback({ ok: true });
+      io.to(result.roomCode).emit('control:snapshot', result.snapshots);
+    });
+
+    socket.on('control:input', (payload) => {
+      if (!payload || typeof payload !== 'object') {
+        return;
+      }
+      const result = roomManager.recordControlInput(socket.id, payload);
+      if (!result.ok) {
+        return;
+      }
+      io.to(result.roomCode).emit('control:snapshot', result.snapshots);
     });
 
     socket.on('room:leave', () => {
@@ -265,5 +334,42 @@ function handleExplicitLeave(
   if (outcome.updatedRoom) {
     void socket.leave(outcome.updatedRoom.code);
     io.to(outcome.updatedRoom.code).emit('room:state', outcome.updatedRoom);
+    if (outcome.updatedRoom.activeControlTestLayout) {
+      io.to(outcome.updatedRoom.code).emit(
+        'control:snapshot',
+        roomManager.getControlSnapshotsForRoom(outcome.updatedRoom.code),
+      );
+    }
+  }
+}
+
+function notifyPreviousRoomTransition(
+  io: ArcadeServer,
+  roomManager: RoomManager,
+  newRoomCode: string,
+  previousRoomUpdate?: RoomState,
+  closedPreviousRoom?: { code: string; playerSocketIds: string[] },
+): void {
+  if (closedPreviousRoom && closedPreviousRoom.code !== newRoomCode) {
+    for (const playerSocketId of closedPreviousRoom.playerSocketIds) {
+      const targetSocket = io.sockets.sockets.get(playerSocketId);
+      if (targetSocket) {
+        targetSocket.emit('room:closed', {
+          reason: 'La pantalla principal cerró la sala.',
+        });
+        void targetSocket.leave(closedPreviousRoom.code);
+      }
+    }
+    return;
+  }
+
+  if (previousRoomUpdate && previousRoomUpdate.code !== newRoomCode) {
+    io.to(previousRoomUpdate.code).emit('room:state', previousRoomUpdate);
+    if (previousRoomUpdate.activeControlTestLayout) {
+      io.to(previousRoomUpdate.code).emit(
+        'control:snapshot',
+        roomManager.getControlSnapshotsForRoom(previousRoomUpdate.code),
+      );
+    }
   }
 }
