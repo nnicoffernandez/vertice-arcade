@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
+import type { ReconnectErrorCode } from '../src/shared/events.ts';
 import { getGameById } from '../src/shared/gameRegistry.ts';
 import {
+  DEFAULT_PLAYER_GRACE_MS,
+  DEFAULT_TV_GRACE_MS,
   MAX_NICKNAME_LENGTH,
   MAX_PLAYERS_PER_ROOM,
   MIN_NICKNAME_LENGTH,
@@ -13,35 +16,110 @@ import {
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+interface InternalPlayer extends Player {
+  sessionToken: string;
+}
+
 interface InternalRoom {
   code: string;
-  hostTvSocketId: string;
+  hostTvSocketId: string | null;
+  tvToken: string;
+  tvConnected: boolean;
+  tvDisconnectTimer: ReturnType<typeof setTimeout> | null;
+  locked: boolean;
   status: 'LOBBY' | 'IN_GAME' | 'RESULTS';
   createdAt: number;
   selectedGameId: string | null;
-  players: Player[];
+  players: InternalPlayer[];
+  playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
+}
+
+export interface RoomManagerOptions {
+  playerGraceMs?: number;
+  tvGraceMs?: number;
+  onRoomUpdated?: (room: RoomState) => void;
+  onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
 export class RoomManager {
   private readonly rooms = new Map<string, InternalRoom>();
-  private readonly socketToRoom = new Map<string, { code: string; role: 'TV' | 'PLAYER'; playerId?: string }>();
+  private readonly socketToRoom = new Map<
+    string,
+    { code: string; role: 'TV' | 'PLAYER'; playerId?: string }
+  >();
+  private readonly playerGraceMs: number;
+  private readonly tvGraceMs: number;
+  private readonly onRoomUpdated?: (room: RoomState) => void;
+  private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
-  createRoom(hostTvSocketId: string): RoomState {
-    this.removeSocketFromCurrentRoom(hostTvSocketId);
+  constructor(options: RoomManagerOptions = {}) {
+    this.playerGraceMs = options.playerGraceMs ?? DEFAULT_PLAYER_GRACE_MS;
+    this.tvGraceMs = options.tvGraceMs ?? DEFAULT_TV_GRACE_MS;
+    this.onRoomUpdated = options.onRoomUpdated;
+    this.onRoomExpired = options.onRoomExpired;
+  }
+
+  createRoom(hostTvSocketId: string): { room: RoomState; tvToken: string } {
+    this.leaveExplicitly(hostTvSocketId);
 
     const code = this.generateUniqueCode();
+    const tvToken = crypto.randomUUID();
     const room: InternalRoom = {
       code,
       hostTvSocketId,
+      tvToken,
+      tvConnected: true,
+      tvDisconnectTimer: null,
+      locked: false,
       status: 'LOBBY',
       createdAt: Date.now(),
       selectedGameId: 'apex-karts',
       players: [],
+      playerDisconnectTimers: new Map(),
     };
 
     this.rooms.set(code, room);
     this.socketToRoom.set(hostTvSocketId, { code, role: 'TV' });
-    return this.toPublicRoomState(room);
+    return { room: this.toPublicRoomState(room), tvToken };
+  }
+
+  reconnectHost(
+    socketId: string,
+    rawCode: string,
+    tvToken: string,
+  ):
+    | { ok: true; room: RoomState; replacedSocketId?: string }
+    | { ok: false; error: string } {
+    const code = rawCode.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) {
+      return { ok: false, error: 'La sala ya fue cerrada o expiró.' };
+    }
+
+    if (!tvToken || room.tvToken !== tvToken) {
+      return { ok: false, error: 'La sesión de pantalla principal ya no es válida.' };
+    }
+
+    if (room.tvDisconnectTimer) {
+      clearTimeout(room.tvDisconnectTimer);
+      room.tvDisconnectTimer = null;
+    }
+
+    let replacedSocketId: string | undefined;
+    if (room.hostTvSocketId && room.hostTvSocketId !== socketId) {
+      replacedSocketId = room.hostTvSocketId;
+      this.socketToRoom.delete(replacedSocketId);
+    }
+
+    room.hostTvSocketId = socketId;
+    room.tvConnected = true;
+    this.socketToRoom.set(socketId, { code, role: 'TV' });
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+      replacedSocketId,
+    };
   }
 
   joinRoom(
@@ -49,12 +127,77 @@ export class RoomManager {
     rawCode: string,
     rawNickname: string,
     preferredColorId?: string,
-  ): { ok: true; room: RoomState; player: Player } | { ok: false; error: string } {
+    previousSessionToken?: string,
+  ):
+    | { ok: true; room: RoomState; player: Player; sessionToken: string; replacedSocketId?: string }
+    | { ok: false; error: string } {
     const code = rawCode.trim().toUpperCase();
     const room = this.rooms.get(code);
 
     if (!room) {
       return { ok: false, error: 'No encontramos ninguna sala activa con ese código.' };
+    }
+
+    // Evitar que un mismo jugador ocupe dos lugares si su sesión anterior sigue en la sala
+    if (previousSessionToken) {
+      const existingPlayer = room.players.find(
+        (p) => p.sessionToken === previousSessionToken && !p.connected,
+      );
+      if (existingPlayer) {
+        const nicknameCheck = this.validateNickname(
+          rawNickname,
+          room.players,
+          existingPlayer.id,
+        );
+        if (!nicknameCheck.ok) {
+          return { ok: false, error: nicknameCheck.error };
+        }
+
+        const existingTimer = room.playerDisconnectTimers.get(existingPlayer.id);
+        if (existingTimer) {
+          clearTimeout(existingTimer);
+          room.playerDisconnectTimers.delete(existingPlayer.id);
+        }
+
+        this.leaveExplicitly(socketId);
+
+        existingPlayer.socketId = socketId;
+        existingPlayer.nickname = nicknameCheck.nickname;
+        existingPlayer.connected = true;
+        existingPlayer.disconnectedAt = null;
+
+        if (preferredColorId) {
+          const chosen = PLAYER_COLORS.find((c) => c.id === preferredColorId);
+          const colorTaken = room.players.some(
+            (other) => other.id !== existingPlayer.id && other.colorId === preferredColorId,
+          );
+          if (chosen && !colorTaken) {
+            existingPlayer.colorId = chosen.id;
+            existingPlayer.colorHex = chosen.hex;
+            existingPlayer.emblem = chosen.emblem;
+          }
+        }
+
+        this.socketToRoom.set(socketId, {
+          code,
+          role: 'PLAYER',
+          playerId: existingPlayer.id,
+        });
+
+        return {
+          ok: true,
+          room: this.toPublicRoomState(room),
+          player: this.toPublicPlayer(existingPlayer),
+          sessionToken: existingPlayer.sessionToken,
+        };
+      }
+    }
+
+    if (room.locked) {
+      return {
+        ok: false,
+        error: 'La sala está bloqueada por el anfitrión y no admite nuevos ingresos.',
+      };
     }
 
     if (room.players.length >= MAX_PLAYERS_PER_ROOM) {
@@ -69,22 +212,25 @@ export class RoomManager {
       return { ok: false, error: nicknameValidation.error };
     }
 
-    this.removeSocketFromCurrentRoom(socketId);
+    this.leaveExplicitly(socketId);
 
     const color = this.pickAvailableColor(room.players, preferredColorId);
-    const isHost = room.players.length === 0;
+    const hasActiveHost = room.players.some((p) => p.isHost);
+    const sessionToken = crypto.randomUUID();
 
-    const player: Player = {
+    const player: InternalPlayer = {
       id: crypto.randomUUID(),
       socketId,
       nickname: nicknameValidation.nickname,
       colorId: color.id,
       colorHex: color.hex,
       emblem: color.emblem,
-      isHost,
+      isHost: !hasActiveHost,
       connected: true,
+      disconnectedAt: null,
       joinedAt: Date.now(),
       score: 0,
+      sessionToken,
     };
 
     room.players.push(player);
@@ -93,7 +239,98 @@ export class RoomManager {
     return {
       ok: true,
       room: this.toPublicRoomState(room),
-      player: { ...player },
+      player: this.toPublicPlayer(player),
+      sessionToken,
+    };
+  }
+
+  reconnectPlayer(
+    socketId: string,
+    payload: {
+      code: string;
+      playerId: string;
+      sessionToken: string;
+      requireDisconnected?: boolean;
+    },
+  ):
+    | {
+        ok: true;
+        room: RoomState;
+        player: Player;
+        sessionToken: string;
+        replacedSocketId?: string;
+      }
+    | { ok: false; error: string; errorCode: ReconnectErrorCode } {
+    const code = payload.code.trim().toUpperCase();
+    const room = this.rooms.get(code);
+    if (!room) {
+      return {
+        ok: false,
+        errorCode: 'ROOM_CLOSED',
+        error: 'La sala ya fue cerrada o expiró.',
+      };
+    }
+
+    const player = room.players.find((p) => p.id === payload.playerId);
+    if (!player) {
+      return {
+        ok: false,
+        errorCode: 'EXPIRED',
+        error: 'Tu sesión expiró porque superaste el tiempo de desconexión.',
+      };
+    }
+
+    if (!payload.sessionToken || player.sessionToken !== payload.sessionToken) {
+      return {
+        ok: false,
+        errorCode: 'INVALID',
+        error: 'El identificador de sesión no coincide.',
+      };
+    }
+
+    if (payload.requireDisconnected && player.connected) {
+      return {
+        ok: false,
+        errorCode: 'ACTIVE_ELSEWHERE',
+        error: 'Tu sesión ya se encuentra conectada en otra pestaña.',
+      };
+    }
+
+    const timer = room.playerDisconnectTimers.get(player.id);
+    if (timer) {
+      clearTimeout(timer);
+      room.playerDisconnectTimers.delete(player.id);
+    }
+
+    const currentMembership = this.socketToRoom.get(socketId);
+    if (
+      currentMembership &&
+      (currentMembership.code !== code || currentMembership.playerId !== player.id)
+    ) {
+      this.leaveExplicitly(socketId);
+    }
+
+    let replacedSocketId: string | undefined;
+    if (player.socketId && player.socketId !== socketId) {
+      replacedSocketId = player.socketId;
+      this.socketToRoom.delete(replacedSocketId);
+    }
+
+    player.socketId = socketId;
+    player.connected = true;
+    player.disconnectedAt = null;
+    this.socketToRoom.set(socketId, { code, role: 'PLAYER', playerId: player.id });
+
+    if (!room.players.some((p) => p.isHost)) {
+      this.promoteNextHost(room);
+    }
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+      player: this.toPublicPlayer(player),
+      sessionToken: player.sessionToken,
+      replacedSocketId,
     };
   }
 
@@ -101,21 +338,12 @@ export class RoomManager {
     socketId: string,
     rawNickname: string,
   ): { ok: true; room: RoomState; player: Player } | { ok: false; error: string } {
-    const membership = this.socketToRoom.get(socketId);
-    if (!membership || membership.role !== 'PLAYER' || !membership.playerId) {
-      return { ok: false, error: 'No estás conectado a ninguna sala.' };
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
     }
 
-    const room = this.rooms.get(membership.code);
-    if (!room) {
-      return { ok: false, error: 'La sala ya no existe.' };
-    }
-
-    const player = room.players.find((item) => item.id === membership.playerId);
-    if (!player) {
-      return { ok: false, error: 'No se encontró tu jugador en la sala.' };
-    }
-
+    const { room, player } = context;
     const validation = this.validateNickname(rawNickname, room.players, player.id);
     if (!validation.ok) {
       return { ok: false, error: validation.error };
@@ -125,7 +353,7 @@ export class RoomManager {
     return {
       ok: true,
       room: this.toPublicRoomState(room),
-      player: { ...player },
+      player: this.toPublicPlayer(player),
     };
   }
 
@@ -133,21 +361,12 @@ export class RoomManager {
     socketId: string,
     colorId: string,
   ): { ok: true; room: RoomState; player: Player } | { ok: false; error: string } {
-    const membership = this.socketToRoom.get(socketId);
-    if (!membership || membership.role !== 'PLAYER' || !membership.playerId) {
-      return { ok: false, error: 'No estás conectado a ninguna sala.' };
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
     }
 
-    const room = this.rooms.get(membership.code);
-    if (!room) {
-      return { ok: false, error: 'La sala ya no existe.' };
-    }
-
-    const player = room.players.find((item) => item.id === membership.playerId);
-    if (!player) {
-      return { ok: false, error: 'No se encontró tu jugador en la sala.' };
-    }
-
+    const { room, player } = context;
     const chosenColor = PLAYER_COLORS.find((c) => c.id === colorId);
     if (!chosenColor) {
       return { ok: false, error: 'El color elegido no es válido.' };
@@ -167,7 +386,7 @@ export class RoomManager {
     return {
       ok: true,
       room: this.toPublicRoomState(room),
-      player: { ...player },
+      player: this.toPublicPlayer(player),
     };
   }
 
@@ -175,53 +394,211 @@ export class RoomManager {
     socketId: string,
     gameId: string | null,
   ): { ok: true; room: RoomState } | { ok: false; error: string } {
-    const membership = this.socketToRoom.get(socketId);
-    if (!membership) {
-      return { ok: false, error: 'No estás dentro de una sala activa.' };
-    }
-
-    const room = this.rooms.get(membership.code);
-    if (!room) {
-      return { ok: false, error: 'La sala ya no existe.' };
-    }
-
-    const isTv = membership.role === 'TV' && room.hostTvSocketId === socketId;
-    const isHostPlayer =
-      membership.role === 'PLAYER' &&
-      room.players.some((p) => p.id === membership.playerId && p.isHost);
-
-    if (!isTv && !isHostPlayer) {
-      return { ok: false, error: 'Solo la pantalla principal o el anfitrión pueden cambiar el juego.' };
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
     }
 
     if (gameId !== null && !getGameById(gameId)) {
       return { ok: false, error: 'El juego seleccionado no existe en el catálogo.' };
     }
 
-    room.selectedGameId = gameId;
+    auth.room.selectedGameId = gameId;
     return {
       ok: true,
-      room: this.toPublicRoomState(room),
+      room: this.toPublicRoomState(auth.room),
     };
   }
 
-  handleDisconnect(socketId: string): {
-    closedRoomCode?: string;
-    closedPlayerSocketIds?: string[];
+  transferHost(
+    socketId: string,
+    targetPlayerId: string,
+  ): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const target = auth.room.players.find((p) => p.id === targetPlayerId);
+    if (!target) {
+      return { ok: false, error: 'El jugador elegido ya no está en la sala.' };
+    }
+
+    if (!target.connected) {
+      return {
+        ok: false,
+        error: 'No podés transferir el anfitrión a un jugador que está desconectado.',
+      };
+    }
+
+    for (const p of auth.room.players) {
+      p.isHost = p.id === target.id;
+    }
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(auth.room),
+    };
+  }
+
+  kickPlayer(
+    socketId: string,
+    targetPlayerId: string,
+  ):
+    | { ok: true; room: RoomState; kickedSocketId: string | null }
+    | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room, callerPlayerId } = auth;
+    const target = room.players.find((p) => p.id === targetPlayerId);
+    if (!target) {
+      return { ok: false, error: 'Ese jugador ya no se encuentra en la sala.' };
+    }
+
+    if (callerPlayerId && target.id === callerPlayerId) {
+      return { ok: false, error: 'Usá el botón Salir si querés abandonar la sala.' };
+    }
+
+    const timer = room.playerDisconnectTimers.get(target.id);
+    if (timer) {
+      clearTimeout(timer);
+      room.playerDisconnectTimers.delete(target.id);
+    }
+
+    const kickedSocketId = target.connected ? target.socketId : null;
+    if (target.socketId) {
+      this.socketToRoom.delete(target.socketId);
+    }
+
+    const wasHost = target.isHost;
+    room.players = room.players.filter((p) => p.id !== target.id);
+    if (wasHost) {
+      this.promoteNextHost(room);
+    }
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+      kickedSocketId,
+    };
+  }
+
+  setRoomLock(
+    socketId: string,
+    locked: boolean,
+  ): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    auth.room.locked = Boolean(locked);
+    return {
+      ok: true,
+      room: this.toPublicRoomState(auth.room),
+    };
+  }
+
+  closeRoomByHost(socketId: string):
+    | {
+        ok: true;
+        closedRoomCode: string;
+        participantSocketIds: string[];
+      }
+    | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    const participantSocketIds = this.destroyRoom(room);
+    return {
+      ok: true,
+      closedRoomCode: room.code,
+      participantSocketIds,
+    };
+  }
+
+  handleUnexpectedDisconnect(socketId: string): {
     updatedRoom?: RoomState;
   } {
-    return this.removeSocketFromCurrentRoom(socketId);
+    const membership = this.socketToRoom.get(socketId);
+    if (!membership) {
+      return {};
+    }
+
+    this.socketToRoom.delete(socketId);
+    const room = this.rooms.get(membership.code);
+    if (!room) {
+      return {};
+    }
+
+    if (membership.role === 'TV') {
+      if (room.hostTvSocketId !== socketId) {
+        return {};
+      }
+      room.hostTvSocketId = null;
+      room.tvConnected = false;
+
+      if (room.tvDisconnectTimer) {
+        clearTimeout(room.tvDisconnectTimer);
+      }
+
+      room.tvDisconnectTimer = setTimeout(() => {
+        if (!this.rooms.has(room.code) || room.tvConnected) {
+          return;
+        }
+        const playerSockets = this.destroyRoom(room);
+        this.onRoomExpired?.(room.code, playerSockets);
+      }, this.tvGraceMs);
+
+      return { updatedRoom: this.toPublicRoomState(room) };
+    }
+
+    const player = room.players.find((p) => p.id === membership.playerId);
+    if (!player || player.socketId !== socketId) {
+      return {};
+    }
+
+    player.connected = false;
+    player.disconnectedAt = Date.now();
+
+    const prevTimer = room.playerDisconnectTimers.get(player.id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+    }
+
+    const timer = setTimeout(() => {
+      room.playerDisconnectTimers.delete(player.id);
+      const currentRoom = this.rooms.get(room.code);
+      if (!currentRoom) {
+        return;
+      }
+
+      const target = currentRoom.players.find((p) => p.id === player.id);
+      if (!target || target.connected) {
+        return;
+      }
+
+      const wasHost = target.isHost;
+      currentRoom.players = currentRoom.players.filter((p) => p.id !== player.id);
+      if (wasHost) {
+        this.promoteNextHost(currentRoom);
+      }
+
+      this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
+    }, this.playerGraceMs);
+
+    room.playerDisconnectTimers.set(player.id, timer);
+
+    return { updatedRoom: this.toPublicRoomState(room) };
   }
 
-  getActiveRoomCount(): number {
-    return this.rooms.size;
-  }
-
-  getRoomCodeForSocket(socketId: string): string | undefined {
-    return this.socketToRoom.get(socketId)?.code;
-  }
-
-  private removeSocketFromCurrentRoom(socketId: string): {
+  leaveExplicitly(socketId: string): {
     closedRoomCode?: string;
     closedPlayerSocketIds?: string[];
     updatedRoom?: RoomState;
@@ -238,28 +615,159 @@ export class RoomManager {
     }
 
     if (membership.role === 'TV') {
-      const playerSocketIds = room.players.map((p) => p.socketId);
-      for (const p of room.players) {
-        this.socketToRoom.delete(p.socketId);
+      if (room.hostTvSocketId !== socketId) {
+        return {};
       }
-      this.rooms.delete(room.code);
+      const playerSockets = this.destroyRoom(room);
       return {
         closedRoomCode: room.code,
-        closedPlayerSocketIds: playerSocketIds,
+        closedPlayerSocketIds: playerSockets,
       };
     }
 
-    const prevCount = room.players.length;
     const leavingPlayer = room.players.find((p) => p.id === membership.playerId);
-    room.players = room.players.filter((p) => p.id !== membership.playerId);
+    if (!leavingPlayer) {
+      return {};
+    }
 
-    if (room.players.length !== prevCount && leavingPlayer?.isHost && room.players.length > 0) {
-      room.players[0].isHost = true;
+    const timer = room.playerDisconnectTimers.get(leavingPlayer.id);
+    if (timer) {
+      clearTimeout(timer);
+      room.playerDisconnectTimers.delete(leavingPlayer.id);
+    }
+
+    const wasHost = leavingPlayer.isHost;
+    room.players = room.players.filter((p) => p.id !== leavingPlayer.id);
+
+    if (wasHost) {
+      this.promoteNextHost(room);
     }
 
     return {
       updatedRoom: this.toPublicRoomState(room),
     };
+  }
+
+  getActiveRoomCount(): number {
+    return this.rooms.size;
+  }
+
+  getRoomCodeForSocket(socketId: string): string | undefined {
+    return this.socketToRoom.get(socketId)?.code;
+  }
+
+  dispose(): void {
+    for (const room of this.rooms.values()) {
+      if (room.tvDisconnectTimer) {
+        clearTimeout(room.tvDisconnectTimer);
+      }
+      for (const timer of room.playerDisconnectTimers.values()) {
+        clearTimeout(timer);
+      }
+      room.playerDisconnectTimers.clear();
+    }
+    this.rooms.clear();
+    this.socketToRoom.clear();
+  }
+
+  private destroyRoom(room: InternalRoom): string[] {
+    if (room.tvDisconnectTimer) {
+      clearTimeout(room.tvDisconnectTimer);
+      room.tvDisconnectTimer = null;
+    }
+    for (const timer of room.playerDisconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    room.playerDisconnectTimers.clear();
+
+    const socketsToNotify: string[] = [];
+    if (room.hostTvSocketId) {
+      this.socketToRoom.delete(room.hostTvSocketId);
+      socketsToNotify.push(room.hostTvSocketId);
+    }
+    for (const p of room.players) {
+      if (p.socketId) {
+        this.socketToRoom.delete(p.socketId);
+        if (p.connected) {
+          socketsToNotify.push(p.socketId);
+        }
+      }
+    }
+
+    this.rooms.delete(room.code);
+    return socketsToNotify;
+  }
+
+  /**
+   * Regla determinista de transferencia de anfitrión:
+   * Se asigna al jugador actualmente conectado que ingresó primero a la sala.
+   * Si ninguno estuviera conectado en ese instante, se asigna al más antiguo en gracia.
+   */
+  private promoteNextHost(room: InternalRoom): void {
+    if (room.players.length === 0) {
+      return;
+    }
+
+    const connectedSorted = room.players
+      .filter((p) => p.connected)
+      .sort((a, b) => a.joinedAt - b.joinedAt);
+
+    const candidate =
+      connectedSorted[0] ?? [...room.players].sort((a, b) => a.joinedAt - b.joinedAt)[0];
+
+    for (const p of room.players) {
+      p.isHost = p.id === candidate.id;
+    }
+  }
+
+  private authorizeHostControl(
+    socketId: string,
+  ): { ok: true; room: InternalRoom; callerPlayerId?: string } | { ok: false; error: string } {
+    const membership = this.socketToRoom.get(socketId);
+    if (!membership) {
+      return { ok: false, error: 'No estás dentro de una sala activa.' };
+    }
+
+    const room = this.rooms.get(membership.code);
+    if (!room) {
+      return { ok: false, error: 'La sala ya no existe.' };
+    }
+
+    const isTv = membership.role === 'TV' && room.hostTvSocketId === socketId;
+    const hostPlayer =
+      membership.role === 'PLAYER'
+        ? room.players.find((p) => p.id === membership.playerId && p.isHost)
+        : undefined;
+
+    if (!isTv && !hostPlayer) {
+      return {
+        ok: false,
+        error: 'Solo la pantalla principal o el anfitrión pueden realizar esta acción.',
+      };
+    }
+
+    return { ok: true, room, callerPlayerId: hostPlayer?.id };
+  }
+
+  private getPlayerContext(
+    socketId: string,
+  ): { ok: true; room: InternalRoom; player: InternalPlayer } | { ok: false; error: string } {
+    const membership = this.socketToRoom.get(socketId);
+    if (!membership || membership.role !== 'PLAYER' || !membership.playerId) {
+      return { ok: false, error: 'No estás conectado a ninguna sala.' };
+    }
+
+    const room = this.rooms.get(membership.code);
+    if (!room) {
+      return { ok: false, error: 'La sala ya no existe.' };
+    }
+
+    const player = room.players.find((item) => item.id === membership.playerId);
+    if (!player) {
+      return { ok: false, error: 'No se encontró tu jugador en la sala.' };
+    }
+
+    return { ok: true, room, player };
   }
 
   private validateNickname(
@@ -294,7 +802,10 @@ export class RoomManager {
     return { ok: true, nickname: cleaned };
   }
 
-  private pickAvailableColor(existingPlayers: Player[], preferredColorId?: string): PlayerColorSlot {
+  private pickAvailableColor(
+    existingPlayers: Player[],
+    preferredColorId?: string,
+  ): PlayerColorSlot {
     const usedIds = new Set(existingPlayers.map((p) => p.colorId));
     if (preferredColorId) {
       const preferred = PLAYER_COLORS.find((c) => c.id === preferredColorId && !usedIds.has(c.id));
@@ -318,14 +829,32 @@ export class RoomManager {
     return code;
   }
 
+  private toPublicPlayer(player: InternalPlayer): Player {
+    return {
+      id: player.id,
+      socketId: player.socketId,
+      nickname: player.nickname,
+      colorId: player.colorId,
+      colorHex: player.colorHex,
+      emblem: player.emblem,
+      isHost: player.isHost,
+      connected: player.connected,
+      disconnectedAt: player.disconnectedAt,
+      joinedAt: player.joinedAt,
+      score: player.score,
+    };
+  }
+
   private toPublicRoomState(room: InternalRoom): RoomState {
     return {
       code: room.code,
       status: room.status,
       createdAt: room.createdAt,
       selectedGameId: room.selectedGameId,
+      tvConnected: room.tvConnected,
+      locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,
-      players: room.players.map((p) => ({ ...p })),
+      players: room.players.map((p) => this.toPublicPlayer(p)),
     };
   }
 }

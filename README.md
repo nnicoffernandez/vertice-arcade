@@ -4,8 +4,9 @@ Plataforma web multijugador en tiempo real exclusivamente online, donde una comp
 
 ## Estado Actual del Desarrollo
 
-- **Etapa 1 (Completada)**: Plataforma principal, estética Neo-Arcade Oscuro para TV, creación de salas online con código único y código QR funcional, ingreso desde celulares, límite estricto de 8 jugadores por sala, sistema de anfitrión con traspaso automático y catálogo inicial de videojuegos.
-- **Próxima etapa**: Etapa 2 — Comunicación multijugador con tokens de reconexión ante recargas o microcortes de señal.
+- **Etapa 1 (Completada)**: Plataforma principal, estética Neo-Arcade Oscuro para TV, creación de salas online con código único y código QR funcional, ingreso desde celulares, límite estricto de 8 jugadores por sala, sistema de anfitrión y catálogo inicial.
+- **Etapa 2 (Completada)**: Reconexión automática ante cortes de red, identificación persistente por token de sesión, recuperación tras recarga o cierre del navegador, control completo del anfitrión desde el celular (elegir juego, transferir anfitrión, bloquear sala, retirar jugadores, cerrar sala), transferencia determinista y limpieza automática de sesiones expiradas.
+- **Próxima etapa**: Etapa 3 — Arquitectura reutilizable de controles táctiles.
 
 ---
 

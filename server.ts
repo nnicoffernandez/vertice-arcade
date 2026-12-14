@@ -28,7 +28,22 @@ async function startServer(): Promise<void> {
     },
   });
 
-  const roomManager = new RoomManager();
+  const roomManager = new RoomManager({
+    onRoomUpdated: (room) => {
+      io.to(room.code).emit('room:state', room);
+    },
+    onRoomExpired: (closedCode, playerSocketIds) => {
+      for (const targetId of playerSocketIds) {
+        const targetSocket = io.sockets.sockets.get(targetId);
+        if (targetSocket) {
+          targetSocket.emit('room:closed', {
+            reason: 'La pantalla principal perdió conexión definitivamente y la sala se cerró.',
+          });
+          void targetSocket.leave(closedCode);
+        }
+      }
+    },
+  });
   registerSocketHandlers(io, roomManager);
 
   app.get('/api/health', (_req, res) => {

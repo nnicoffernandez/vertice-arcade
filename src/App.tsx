@@ -1,4 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  clearPlayerSession,
+  clearTvSession,
+  getSavedPlayerSession,
+  getSavedTvSession,
+  hasActivePlayerTabMarker,
+  savePlayerSession,
+  saveTvSession,
+} from './services/sessionStorage.ts';
 import { getSocket } from './services/socket.ts';
 import type { Player, RoomState } from './shared/types.ts';
 import { HomeView } from './views/HomeView.tsx';
@@ -25,30 +34,181 @@ export default function App() {
   const [currentPlayerId, setCurrentPlayerId] = useState<string | null>(null);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [isJoiningRoom, setIsJoiningRoom] = useState(false);
+  const [isRecoveringSession, setIsRecoveringSession] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const viewRef = useRef<AppView>(view);
+  const roomRef = useRef<RoomState | null>(room);
+  const playerIdRef = useRef<string | null>(currentPlayerId);
+  const initialRecoveryDoneRef = useRef(false);
+
+  viewRef.current = view;
+  roomRef.current = room;
+  playerIdRef.current = currentPlayerId;
 
   useEffect(() => {
     const socket = getSocket();
 
+    const attemptHostRecovery = (roomCode: string, tvToken: string) => {
+      setIsRecoveringSession(true);
+      socket.emit('room:reconnectHost', { code: roomCode, tvToken }, (result) => {
+        setIsRecoveringSession(false);
+        if (!result.ok) {
+          clearTvSession();
+          setRoom(null);
+          setView('HOME');
+          setErrorMessage(result.error);
+          return;
+        }
+        setErrorMessage(null);
+        setRoom(result.room);
+        setCurrentPlayerId(null);
+        setView('HOST_LOBBY');
+      });
+    };
+
+    const attemptPlayerRecovery = (
+      saved: NonNullable<ReturnType<typeof getSavedPlayerSession>>,
+      requireDisconnected: boolean,
+    ) => {
+      setIsRecoveringSession(true);
+      socket.emit(
+        'room:reconnectPlayer',
+        {
+          code: saved.roomCode,
+          playerId: saved.playerId,
+          sessionToken: saved.sessionToken,
+          requireDisconnected,
+        },
+        (result) => {
+          setIsRecoveringSession(false);
+          if (!result.ok) {
+            if (result.errorCode === 'EXPIRED' || result.errorCode === 'ROOM_CLOSED' || result.errorCode === 'INVALID') {
+              clearPlayerSession(true);
+              if (viewRef.current === 'MOBILE_LOBBY') {
+                setRoom(null);
+                setCurrentPlayerId(null);
+                setView('MOBILE_JOIN');
+                setErrorMessage(result.error);
+              }
+            } else if (result.errorCode === 'ACTIVE_ELSEWHERE') {
+              clearPlayerSession(false);
+            }
+            return;
+          }
+
+          savePlayerSession({
+            roomCode: result.room.code,
+            playerId: result.player.id,
+            sessionToken: result.sessionToken,
+            nickname: result.player.nickname,
+          });
+          setErrorMessage(null);
+          setRoom(result.room);
+          setCurrentPlayerId(result.player.id);
+          setView('MOBILE_LOBBY');
+        },
+      );
+    };
+
+    const handleConnect = () => {
+      // Caso 1: Ya estábamos activos en sala y hubo reconexión automática tras corte de internet
+      if (viewRef.current === 'HOST_LOBBY' && roomRef.current) {
+        const savedTv = getSavedTvSession();
+        if (savedTv && savedTv.roomCode === roomRef.current.code) {
+          attemptHostRecovery(savedTv.roomCode, savedTv.tvToken);
+        }
+        return;
+      }
+
+      if (viewRef.current === 'MOBILE_LOBBY' && roomRef.current && playerIdRef.current) {
+        const savedPlayer = getSavedPlayerSession();
+        if (savedPlayer && savedPlayer.playerId === playerIdRef.current) {
+          attemptPlayerRecovery(savedPlayer, false);
+        }
+        return;
+      }
+
+      // Caso 2: Al abrir/refrescar/reabrir navegador, intentar recuperar sesión guardada
+      if (initialRecoveryDoneRef.current) {
+        return;
+      }
+      initialRecoveryDoneRef.current = true;
+
+      const savedTv = getSavedTvSession();
+      if (savedTv && !initialJoinCode) {
+        attemptHostRecovery(savedTv.roomCode, savedTv.tvToken);
+        return;
+      }
+
+      const savedPlayer = getSavedPlayerSession();
+      if (savedPlayer) {
+        if (initialJoinCode && savedPlayer.roomCode !== initialJoinCode) {
+          return;
+        }
+        const tabActive = hasActivePlayerTabMarker();
+        attemptPlayerRecovery(savedPlayer, !tabActive);
+      }
+    };
+
     const handleRoomState = (updatedRoom: RoomState) => {
       setRoom(updatedRoom);
+      if (viewRef.current === 'MOBILE_LOBBY' && playerIdRef.current) {
+        const stillExists = updatedRoom.players.some((p) => p.id === playerIdRef.current);
+        if (!stillExists) {
+          clearPlayerSession(true);
+          setRoom(null);
+          setCurrentPlayerId(null);
+          setView('MOBILE_JOIN');
+          setErrorMessage('Tu sesión en la sala expiró.');
+        }
+      }
     };
 
     const handleRoomClosed = (payload: { reason: string }) => {
+      clearPlayerSession(true);
+      clearTvSession();
+      setRoom(null);
+      setCurrentPlayerId(null);
+      setView(viewRef.current === 'HOST_LOBBY' ? 'HOME' : 'MOBILE_JOIN');
+      setErrorMessage(payload.reason);
+    };
+
+    const handleRoomKicked = (payload: { reason: string }) => {
+      clearPlayerSession(true);
       setRoom(null);
       setCurrentPlayerId(null);
       setView('MOBILE_JOIN');
       setErrorMessage(payload.reason);
     };
 
+    const handleSessionReplaced = (payload: { reason: string }) => {
+      clearPlayerSession(false);
+      clearTvSession();
+      setRoom(null);
+      setCurrentPlayerId(null);
+      setView('HOME');
+      setErrorMessage(payload.reason);
+    };
+
+    socket.on('connect', handleConnect);
     socket.on('room:state', handleRoomState);
     socket.on('room:closed', handleRoomClosed);
+    socket.on('room:kicked', handleRoomKicked);
+    socket.on('session:replaced', handleSessionReplaced);
+
+    if (socket.connected) {
+      handleConnect();
+    }
 
     return () => {
+      socket.off('connect', handleConnect);
       socket.off('room:state', handleRoomState);
       socket.off('room:closed', handleRoomClosed);
+      socket.off('room:kicked', handleRoomKicked);
+      socket.off('session:replaced', handleSessionReplaced);
     };
-  }, []);
+  }, [initialJoinCode]);
 
   const handleCreateRoom = () => {
     const socket = getSocket();
@@ -61,6 +221,8 @@ export default function App() {
         setErrorMessage(result.error);
         return;
       }
+      clearPlayerSession(false);
+      saveTvSession({ roomCode: result.room.code, tvToken: result.tvToken });
       setRoom(result.room);
       setCurrentPlayerId(null);
       setView('HOST_LOBBY');
@@ -81,12 +243,24 @@ export default function App() {
     setErrorMessage(null);
     setIsJoiningRoom(true);
 
-    socket.emit('room:join', payload, (result) => {
+    const saved = getSavedPlayerSession();
+    const previousSessionToken =
+      saved && saved.roomCode === payload.code.trim().toUpperCase()
+        ? saved.sessionToken
+        : undefined;
+
+    socket.emit('room:join', { ...payload, previousSessionToken }, (result) => {
       setIsJoiningRoom(false);
       if (!result.ok) {
         setErrorMessage(result.error);
         return;
       }
+      savePlayerSession({
+        roomCode: result.room.code,
+        playerId: result.player.id,
+        sessionToken: result.sessionToken,
+        nickname: result.player.nickname,
+      });
       setRoom(result.room);
       setCurrentPlayerId(result.player.id);
       setView('MOBILE_LOBBY');
@@ -96,6 +270,7 @@ export default function App() {
   const handleCloseRoom = () => {
     const socket = getSocket();
     socket.emit('room:close');
+    clearTvSession();
     setRoom(null);
     setCurrentPlayerId(null);
     setErrorMessage(null);
@@ -105,6 +280,7 @@ export default function App() {
   const handleLeaveRoom = () => {
     const socket = getSocket();
     socket.emit('room:leave');
+    clearPlayerSession(true);
     setRoom(null);
     setCurrentPlayerId(null);
     setErrorMessage(null);
@@ -125,6 +301,54 @@ export default function App() {
     });
   };
 
+  const handleTransferHost = (targetPlayerId: string) => {
+    const socket = getSocket();
+    socket.emit('host:transferHost', { targetPlayerId }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleKickPlayer = (targetPlayerId: string) => {
+    const socket = getSocket();
+    socket.emit('host:kickPlayer', { targetPlayerId }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleSetRoomLock = (locked: boolean) => {
+    const socket = getSocket();
+    socket.emit('host:setRoomLock', { locked }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleCloseRoomAsHost = () => {
+    const socket = getSocket();
+    socket.emit('host:closeRoom', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+        return;
+      }
+      clearPlayerSession(true);
+      setRoom(null);
+      setCurrentPlayerId(null);
+      setErrorMessage(null);
+      setView('HOME');
+    });
+  };
+
   const handleUpdateNickname = (nickname: string) => {
     const socket = getSocket();
     socket.emit('player:updateNickname', { nickname }, (result) => {
@@ -132,6 +356,10 @@ export default function App() {
         setErrorMessage(result.error);
       } else {
         setErrorMessage(null);
+        const saved = getSavedPlayerSession();
+        if (saved) {
+          savePlayerSession({ ...saved, nickname });
+        }
       }
     });
   };
@@ -152,6 +380,7 @@ export default function App() {
       <HostLobbyView
         room={room}
         onSelectGame={handleSelectGame}
+        onSetRoomLock={handleSetRoomLock}
         onCloseRoom={handleCloseRoom}
       />
     );
@@ -168,6 +397,10 @@ export default function App() {
           onUpdateNickname={handleUpdateNickname}
           onUpdateColor={handleUpdateColor}
           onSelectGame={handleSelectGame}
+          onTransferHost={handleTransferHost}
+          onKickPlayer={handleKickPlayer}
+          onSetRoomLock={handleSetRoomLock}
+          onCloseRoom={handleCloseRoomAsHost}
           onLeaveRoom={handleLeaveRoom}
         />
       );
@@ -178,7 +411,7 @@ export default function App() {
     return (
       <MobileJoinView
         initialCode={prefillCode}
-        isJoining={isJoiningRoom}
+        isJoining={isJoiningRoom || isRecoveringSession}
         errorMessage={errorMessage}
         onJoinRoom={handleJoinRoom}
         onBack={() => {
@@ -193,7 +426,7 @@ export default function App() {
     <HomeView
       onCreateRoom={handleCreateRoom}
       onOpenJoin={handleOpenJoin}
-      isCreatingRoom={isCreatingRoom}
+      isCreatingRoom={isCreatingRoom || isRecoveringSession}
       errorMessage={errorMessage}
     />
   );

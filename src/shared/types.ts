@@ -3,6 +3,9 @@ export const ROOM_CODE_LENGTH = 5;
 export const MIN_NICKNAME_LENGTH = 2;
 export const MAX_NICKNAME_LENGTH = 16;
 
+export const DEFAULT_PLAYER_GRACE_MS = 45_000;
+export const DEFAULT_TV_GRACE_MS = 30_000;
+
 export interface PlayerColorSlot {
   id: string;
   name: string;
@@ -90,6 +93,7 @@ export interface Player {
   emblem: string;
   isHost: boolean;
   connected: boolean;
+  disconnectedAt: number | null;
   joinedAt: number;
   score: number;
 }
@@ -99,6 +103,8 @@ export interface RoomState {
   status: RoomStatus;
   createdAt: number;
   selectedGameId: string | null;
+  tvConnected: boolean;
+  locked: boolean;
   players: Player[];
   maxPlayers: number;
 }

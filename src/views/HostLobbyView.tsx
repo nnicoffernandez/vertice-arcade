@@ -1,4 +1,4 @@
-import { Crown, Gamepad2, LogOut, Sparkles, Users } from 'lucide-react';
+import { Crown, Gamepad2, Lock, LogOut, Sparkles, Unlock, Users, WifiOff } from 'lucide-react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
 import { QrCodeCard } from '../components/QrCodeCard.tsx';
 import { useSocketStatus } from '../services/socket.ts';
@@ -8,14 +8,21 @@ import type { RoomState } from '../shared/types.ts';
 interface HostLobbyViewProps {
   room: RoomState;
   onSelectGame: (gameId: string) => void;
+  onSetRoomLock: (locked: boolean) => void;
   onCloseRoom: () => void;
 }
 
-export function HostLobbyView({ room, onSelectGame, onCloseRoom }: HostLobbyViewProps) {
+export function HostLobbyView({
+  room,
+  onSelectGame,
+  onSetRoomLock,
+  onCloseRoom,
+}: HostLobbyViewProps) {
   const socketStatus = useSocketStatus();
   const catalog = getGameCatalog();
   const selectedGame = getGameById(room.selectedGameId);
   const emptySlotsCount = Math.max(0, room.maxPlayers - room.players.length);
+  const disconnectedCount = room.players.filter((p) => !p.connected).length;
 
   return (
     <div className="min-h-screen bg-[#090B10] text-slate-50">
@@ -33,7 +40,7 @@ export function HostLobbyView({ room, onSelectGame, onCloseRoom }: HostLobbyView
             </span>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <span className="hidden md:inline font-mono text-xs text-slate-400 tabular-nums">
               {socketStatus === 'connected'
                 ? 'Conectado'
@@ -41,6 +48,18 @@ export function HostLobbyView({ room, onSelectGame, onCloseRoom }: HostLobbyView
                   ? 'Reconectando...'
                   : 'Desconectado'}
             </span>
+            <button
+              type="button"
+              onClick={() => onSetRoomLock(!room.locked)}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                room.locked
+                  ? 'border-amber-400/50 bg-amber-400/15 text-amber-300 hover:bg-amber-400/25'
+                  : 'border-white/15 bg-[#121620] text-slate-300 hover:border-white/30'
+              }`}
+            >
+              {room.locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+              <span>{room.locked ? 'Sala bloqueada' : 'Sala abierta'}</span>
+            </button>
             <div className="rounded-lg border border-white/10 bg-[#121620] px-3 py-1.5 font-mono text-sm font-semibold text-slate-100 tabular-nums whitespace-nowrap">
               {room.players.length} / {room.maxPlayers} jugadores
             </div>
@@ -57,16 +76,39 @@ export function HostLobbyView({ room, onSelectGame, onCloseRoom }: HostLobbyView
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-8 lg:py-10">
+        {socketStatus !== 'connected' && (
+          <div
+            role="status"
+            className="mb-6 flex items-center gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200"
+          >
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>
+              Se perdió temporalmente la conexión con el servidor. Intentando reconectar
+              automáticamente...
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
           <aside className="lg:col-span-4">
             <QrCodeCard roomCode={room.code} />
+
+            {room.locked && (
+              <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs text-amber-200">
+                <Lock className="h-4 w-4 shrink-0" />
+                <span>
+                  Sala bloqueada por el anfitrión: los jugadores actuales pueden reconectarse, pero
+                  no ingresan nuevos.
+                </span>
+              </div>
+            )}
 
             <div className="mt-4 rounded-2xl border border-white/10 bg-[#121620] p-5 text-sm text-slate-300">
               <p className="font-semibold text-slate-100">Cómo se conectan tus amigos</p>
               <ol className="mt-2.5 space-y-1.5 text-xs leading-relaxed text-slate-400">
                 <li>1. Escanean el código QR con la cámara del celular.</li>
                 <li>2. O abren la misma web y tocan Unirse con el código {room.code}.</li>
-                <li>3. El primer jugador en ingresar recibe el control de anfitrión.</li>
+                <li>3. Si alguien recarga o pierde señal, recupera su lugar automáticamente.</li>
               </ol>
             </div>
           </aside>
@@ -83,9 +125,11 @@ export function HostLobbyView({ room, onSelectGame, onCloseRoom }: HostLobbyView
                 <span className="text-xs text-slate-400 tabular-nums">
                   {room.players.length === 0
                     ? 'Esperando al primer jugador...'
-                    : room.players.length === room.maxPlayers
-                      ? 'Sala completa (8 de 8)'
-                      : `${emptySlotsCount} espacios disponibles`}
+                    : disconnectedCount > 0
+                      ? `${disconnectedCount} en reconexión`
+                      : room.players.length === room.maxPlayers
+                        ? 'Sala completa (8 de 8)'
+                        : `${emptySlotsCount} espacios disponibles`}
                 </span>
               </div>
 
@@ -93,7 +137,11 @@ export function HostLobbyView({ room, onSelectGame, onCloseRoom }: HostLobbyView
                 {room.players.map((player) => (
                   <div
                     key={player.id}
-                    className="flex items-center gap-3.5 rounded-xl border border-white/12 bg-[#181E2B] p-3.5"
+                    className={`flex items-center gap-3.5 rounded-xl border p-3.5 transition-opacity ${
+                      player.connected
+                        ? 'border-white/12 bg-[#181E2B]'
+                        : 'border-amber-400/30 bg-[#141821] opacity-70'
+                    }`}
                   >
                     <PlayerAvatarBadge
                       nickname={player.nickname}
@@ -105,13 +153,15 @@ export function HostLobbyView({ room, onSelectGame, onCloseRoom }: HostLobbyView
                         {player.nickname}
                       </p>
                       <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400">
-                        {player.isHost ? (
+                        {!player.connected ? (
+                          <span className="font-medium text-amber-300">Reconectando...</span>
+                        ) : player.isHost ? (
                           <span className="inline-flex items-center gap-1 font-medium text-amber-400">
                             <Crown className="h-3.5 w-3.5 shrink-0" />
                             <span>Anfitrión</span>
                           </span>
                         ) : (
-                          <span>Listo</span>
+                          <span>Conectado</span>
                         )}
                       </div>
                     </div>

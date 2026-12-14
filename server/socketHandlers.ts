@@ -14,11 +14,42 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
           void socket.leave(previousCode);
         }
 
-        const room = roomManager.createRoom(socket.id);
+        const { room, tvToken } = roomManager.createRoom(socket.id);
         void socket.join(room.code);
-        callback({ ok: true, room });
+        callback({ ok: true, room, tvToken });
       } catch {
         callback({ ok: false, error: 'No se pudo crear la sala. Intentá nuevamente.' });
+      }
+    });
+
+    socket.on('room:reconnectHost', (payload, callback) => {
+      try {
+        const result = roomManager.reconnectHost(
+          socket.id,
+          payload?.code ?? '',
+          payload?.tvToken ?? '',
+        );
+
+        if (!result.ok) {
+          callback(result);
+          return;
+        }
+
+        if (result.replacedSocketId) {
+          const oldSocket = io.sockets.sockets.get(result.replacedSocketId);
+          if (oldSocket) {
+            oldSocket.emit('session:replaced', {
+              reason: 'La pantalla principal se reconectó desde otra ventana.',
+            });
+            void oldSocket.leave(result.room.code);
+          }
+        }
+
+        void socket.join(result.room.code);
+        callback({ ok: true, room: result.room });
+        io.to(result.room.code).emit('room:state', result.room);
+      } catch {
+        callback({ ok: false, error: 'No se pudo restaurar la pantalla principal.' });
       }
     });
 
@@ -34,6 +65,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
           payload?.code ?? '',
           payload?.nickname ?? '',
           payload?.colorId,
+          payload?.previousSessionToken,
         );
 
         if (!result.ok) {
@@ -42,10 +74,56 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         }
 
         void socket.join(result.room.code);
-        callback({ ok: true, room: result.room, player: result.player });
+        callback({
+          ok: true,
+          room: result.room,
+          player: result.player,
+          sessionToken: result.sessionToken,
+        });
         io.to(result.room.code).emit('room:state', result.room);
       } catch {
         callback({ ok: false, error: 'Ocurrió un error al intentar unirse a la sala.' });
+      }
+    });
+
+    socket.on('room:reconnectPlayer', (payload, callback) => {
+      try {
+        const result = roomManager.reconnectPlayer(socket.id, {
+          code: payload?.code ?? '',
+          playerId: payload?.playerId ?? '',
+          sessionToken: payload?.sessionToken ?? '',
+          requireDisconnected: payload?.requireDisconnected,
+        });
+
+        if (!result.ok) {
+          callback(result);
+          return;
+        }
+
+        if (result.replacedSocketId) {
+          const oldSocket = io.sockets.sockets.get(result.replacedSocketId);
+          if (oldSocket) {
+            oldSocket.emit('session:replaced', {
+              reason: 'Tu sesión se retomó desde otra pestaña o dispositivo.',
+            });
+            void oldSocket.leave(result.room.code);
+          }
+        }
+
+        void socket.join(result.room.code);
+        callback({
+          ok: true,
+          room: result.room,
+          player: result.player,
+          sessionToken: result.sessionToken,
+        });
+        io.to(result.room.code).emit('room:state', result.room);
+      } catch {
+        callback({
+          ok: false,
+          errorCode: 'INVALID',
+          error: 'No se pudo recuperar tu sesión en la sala.',
+        });
       }
     });
 
@@ -84,26 +162,91 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('room:state', result.room);
     });
 
+    socket.on('host:transferHost', (payload, callback) => {
+      const result = roomManager.transferHost(socket.id, payload?.targetPlayerId ?? '');
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+    });
+
+    socket.on('host:kickPlayer', (payload, callback) => {
+      const result = roomManager.kickPlayer(socket.id, payload?.targetPlayerId ?? '');
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      if (result.kickedSocketId) {
+        const kickedSocket = io.sockets.sockets.get(result.kickedSocketId);
+        if (kickedSocket) {
+          kickedSocket.emit('room:kicked', {
+            reason: 'El anfitrión te retiró de la sala.',
+          });
+          void kickedSocket.leave(result.room.code);
+        }
+      }
+
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+    });
+
+    socket.on('host:setRoomLock', (payload, callback) => {
+      const result = roomManager.setRoomLock(socket.id, Boolean(payload?.locked));
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+    });
+
+    socket.on('host:closeRoom', (callback) => {
+      const result = roomManager.closeRoomByHost(socket.id);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      callback({ ok: true });
+      for (const participantSocketId of result.participantSocketIds) {
+        const targetSocket = io.sockets.sockets.get(participantSocketId);
+        if (targetSocket) {
+          targetSocket.emit('room:closed', {
+            reason: 'El anfitrión cerró la sala.',
+          });
+          void targetSocket.leave(result.closedRoomCode);
+        }
+      }
+    });
+
     socket.on('room:leave', () => {
-      handleLeaveOrDisconnect(io, roomManager, socket);
+      handleExplicitLeave(io, roomManager, socket);
     });
 
     socket.on('room:close', () => {
-      handleLeaveOrDisconnect(io, roomManager, socket);
+      handleExplicitLeave(io, roomManager, socket);
     });
 
     socket.on('disconnect', () => {
-      handleLeaveOrDisconnect(io, roomManager, socket);
+      const outcome = roomManager.handleUnexpectedDisconnect(socket.id);
+      if (outcome.updatedRoom) {
+        io.to(outcome.updatedRoom.code).emit('room:state', outcome.updatedRoom);
+      }
     });
   });
 }
 
-function handleLeaveOrDisconnect(
+function handleExplicitLeave(
   io: ArcadeServer,
   roomManager: RoomManager,
   socket: ArcadeSocket,
 ): void {
-  const outcome = roomManager.handleDisconnect(socket.id);
+  const outcome = roomManager.leaveExplicitly(socket.id);
 
   if (outcome.closedRoomCode) {
     void socket.leave(outcome.closedRoomCode);

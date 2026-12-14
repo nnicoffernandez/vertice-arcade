@@ -1,4 +1,17 @@
-import { Check, Crown, Gamepad2, LogOut, Pencil, Users } from 'lucide-react';
+import {
+  Check,
+  Crown,
+  Gamepad2,
+  Lock,
+  LogOut,
+  MonitorOff,
+  Pencil,
+  Power,
+  Unlock,
+  UserX,
+  Users,
+  WifiOff,
+} from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
 import { useSocketStatus } from '../services/socket.ts';
@@ -18,6 +31,10 @@ interface MobileLobbyViewProps {
   onUpdateNickname: (nickname: string) => void;
   onUpdateColor: (colorId: string) => void;
   onSelectGame: (gameId: string) => void;
+  onTransferHost: (targetPlayerId: string) => void;
+  onKickPlayer: (targetPlayerId: string) => void;
+  onSetRoomLock: (locked: boolean) => void;
+  onCloseRoom: () => void;
   onLeaveRoom: () => void;
 }
 
@@ -28,10 +45,15 @@ export function MobileLobbyView({
   onUpdateNickname,
   onUpdateColor,
   onSelectGame,
+  onTransferHost,
+  onKickPlayer,
+  onSetRoomLock,
+  onCloseRoom,
   onLeaveRoom,
 }: MobileLobbyViewProps) {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(currentPlayer.nickname);
+  const [confirmingClose, setConfirmingClose] = useState(false);
   const socketStatus = useSocketStatus();
   const catalog = getGameCatalog();
   const selectedGame = getGameById(room.selectedGameId);
@@ -81,6 +103,26 @@ export function MobileLobbyView({
       </header>
 
       <main className="mx-auto max-w-4xl space-y-5 px-4 py-6 sm:px-6">
+        {socketStatus !== 'connected' && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs text-amber-200"
+          >
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>Conexión perdida. Intentando reconectar automáticamente sin perder tu lugar...</span>
+          </div>
+        )}
+
+        {!room.tvConnected && (
+          <div
+            role="status"
+            className="flex items-center gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-xs text-amber-200"
+          >
+            <MonitorOff className="h-4 w-4 shrink-0" />
+            <span>La pantalla principal perdió conexión momentáneamente. Esperando reconexión...</span>
+          </div>
+        )}
+
         {actionError && (
           <div
             role="alert"
@@ -111,7 +153,7 @@ export function MobileLobbyView({
                   </p>
                 ) : (
                   <p className="mt-0.5 text-xs text-slate-400">
-                    Esperando a que el anfitrión elija juego
+                    Esperando decisiones del anfitrión
                   </p>
                 )}
               </div>
@@ -201,42 +243,93 @@ export function MobileLobbyView({
             <div className="flex items-center gap-2">
               <Gamepad2 className="h-4 w-4 text-amber-400" />
               <h2 className="font-display text-base font-bold text-slate-100">
-                {currentPlayer.isHost ? 'Elegir juego en la TV' : 'Juego seleccionado'}
+                {currentPlayer.isHost ? 'Control de sala (Anfitrión)' : 'Juego seleccionado'}
               </h2>
             </div>
-            {currentPlayer.isHost && (
-              <span className="text-xs text-amber-400">Control de anfitrión</span>
+            {room.locked && (
+              <span className="inline-flex items-center gap-1 text-xs text-amber-300">
+                <Lock className="h-3.5 w-3.5" />
+                <span>Bloqueada</span>
+              </span>
             )}
           </div>
 
           {currentPlayer.isHost ? (
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {catalog.map((game) => {
-                const isSelected = room.selectedGameId === game.id;
-                return (
+            <>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {catalog.map((game) => {
+                  const isSelected = room.selectedGameId === game.id;
+                  return (
+                    <button
+                      key={game.id}
+                      type="button"
+                      onClick={() => onSelectGame(game.id)}
+                      className={`flex min-h-[56px] items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-amber-400 bg-[#181E2B]'
+                          : 'border-white/10 bg-[#090B10] hover:border-white/25'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-100">{game.title}</p>
+                        <p className="text-xs text-slate-400">
+                          {game.genreLabel} · Etapa 4
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold text-amber-400 shrink-0">
+                        {isSelected ? 'Activo' : 'Elegir'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-2.5 border-t border-white/10 pt-4 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => onSetRoomLock(!room.locked)}
+                  className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    room.locked
+                      ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                      : 'border-white/15 bg-[#090B10] text-slate-200 hover:border-white/30'
+                  }`}
+                >
+                  {room.locked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                  <span>{room.locked ? 'Desbloquear ingresos' : 'Bloquear ingresos'}</span>
+                </button>
+
+                {!confirmingClose ? (
                   <button
-                    key={game.id}
                     type="button"
-                    onClick={() => onSelectGame(game.id)}
-                    className={`flex min-h-[56px] items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'border-amber-400 bg-[#181E2B]'
-                        : 'border-white/10 bg-[#090B10] hover:border-white/25'
-                    }`}
+                    onClick={() => setConfirmingClose(true)}
+                    className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 transition-colors cursor-pointer"
                   >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-100">{game.title}</p>
-                      <p className="text-xs text-slate-400">
-                        {game.genreLabel} · Etapa 4
-                      </p>
-                    </div>
-                    <span className="text-xs font-semibold text-amber-400 shrink-0">
-                      {isSelected ? 'Activo' : 'Elegir'}
-                    </span>
+                    <Power className="h-4 w-4" />
+                    <span>Cerrar sala para todos</span>
                   </button>
-                );
-              })}
-            </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingClose(false);
+                        onCloseRoom();
+                      }}
+                      className="flex min-h-[48px] flex-1 items-center justify-center rounded-xl bg-rose-500 px-3 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Confirmar cierre
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingClose(false)}
+                      className="flex min-h-[48px] items-center justify-center rounded-xl border border-white/15 bg-[#090B10] px-3 text-xs font-medium text-slate-300 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
           ) : (
             <div className="mt-3 rounded-xl border border-white/10 bg-[#090B10] p-4">
               {selectedGame ? (
@@ -251,11 +344,6 @@ export function MobileLobbyView({
               )}
             </div>
           )}
-
-          <p className="mt-3 text-xs leading-relaxed text-slate-500">
-            Etapa 1 activa: cuando avancemos a las Etapas 3 y 4, esta pantalla se transformará en
-            el mando táctil específico del juego seleccionado.
-          </p>
         </section>
 
         <section className="rounded-2xl border border-white/10 bg-[#121620] p-5">
@@ -272,28 +360,62 @@ export function MobileLobbyView({
           </div>
 
           <ul className="mt-3 divide-y divide-white/10">
-            {room.players.map((p) => (
-              <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">
-                <div className="flex items-center gap-3 min-w-0">
-                  <PlayerAvatarBadge
-                    nickname={p.nickname}
-                    colorHex={p.colorHex}
-                    emblem={p.emblem}
-                    size="sm"
-                  />
-                  <span className="truncate text-sm font-medium text-slate-100">
-                    {p.nickname}
-                    {p.id === currentPlayer.id ? ' (Vos)' : ''}
-                  </span>
-                </div>
-                {p.isHost && (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-400 shrink-0">
-                    <Crown className="h-3.5 w-3.5" />
-                    <span>Anfitrión</span>
-                  </span>
-                )}
-              </li>
-            ))}
+            {room.players.map((p) => {
+              const isSelf = p.id === currentPlayer.id;
+              return (
+                <li key={p.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <PlayerAvatarBadge
+                      nickname={p.nickname}
+                      colorHex={p.colorHex}
+                      emblem={p.emblem}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-slate-100">
+                        {p.nickname}
+                        {isSelf ? ' (Vos)' : ''}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {!p.connected
+                          ? 'Reconectando...'
+                          : p.isHost
+                            ? 'Anfitrión'
+                            : 'Conectado'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {currentPlayer.isHost && !isSelf && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!p.connected}
+                        onClick={() => onTransferHost(p.id)}
+                        title={
+                          p.connected
+                            ? `Ceder anfitrión a ${p.nickname}`
+                            : 'Solo podés transferir a jugadores conectados'
+                        }
+                        aria-label={`Ceder anfitrión a ${p.nickname}`}
+                        className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/10 bg-[#181E2B] text-amber-400 hover:border-amber-400/50 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <Crown className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onKickPlayer(p.id)}
+                        title={`Retirar a ${p.nickname}`}
+                        aria-label={`Retirar a ${p.nickname}`}
+                        className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/10 bg-[#181E2B] text-rose-300 hover:border-rose-400/50 cursor-pointer"
+                      >
+                        <UserX className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       </main>

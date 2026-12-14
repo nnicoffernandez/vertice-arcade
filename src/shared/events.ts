@@ -4,13 +4,32 @@ export type ActionResult<T = void> =
   | (T extends void ? { ok: true } : { ok: true } & T)
   | { ok: false; error: string };
 
+export type ReconnectErrorCode = 'EXPIRED' | 'ROOM_CLOSED' | 'ACTIVE_ELSEWHERE' | 'INVALID';
+
+export type ReconnectResult =
+  | { ok: true; room: RoomState; player: Player; sessionToken: string }
+  | { ok: false; error: string; errorCode: ReconnectErrorCode };
+
 export interface ClientToServerEvents {
   'room:create': (
+    callback: (result: ActionResult<{ room: RoomState; tvToken: string }>) => void,
+  ) => void;
+  'room:reconnectHost': (
+    payload: { code: string; tvToken: string },
     callback: (result: ActionResult<{ room: RoomState }>) => void,
   ) => void;
   'room:join': (
-    payload: { code: string; nickname: string; colorId?: string },
-    callback: (result: ActionResult<{ room: RoomState; player: Player }>) => void,
+    payload: { code: string; nickname: string; colorId?: string; previousSessionToken?: string },
+    callback: (result: ActionResult<{ room: RoomState; player: Player; sessionToken: string }>) => void,
+  ) => void;
+  'room:reconnectPlayer': (
+    payload: {
+      code: string;
+      playerId: string;
+      sessionToken: string;
+      requireDisconnected?: boolean;
+    },
+    callback: (result: ReconnectResult) => void,
   ) => void;
   'room:leave': () => void;
   'room:close': () => void;
@@ -26,10 +45,27 @@ export interface ClientToServerEvents {
     payload: { gameId: string | null },
     callback: (result: ActionResult) => void,
   ) => void;
+  'host:transferHost': (
+    payload: { targetPlayerId: string },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'host:kickPlayer': (
+    payload: { targetPlayerId: string },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'host:setRoomLock': (
+    payload: { locked: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'host:closeRoom': (
+    callback: (result: ActionResult) => void,
+  ) => void;
 }
 
 export interface ServerToClientEvents {
   'room:state': (room: RoomState) => void;
   'room:closed': (payload: { reason: string }) => void;
+  'room:kicked': (payload: { reason: string }) => void;
   'player:updated': (player: Player) => void;
+  'session:replaced': (payload: { reason: string }) => void;
 }
