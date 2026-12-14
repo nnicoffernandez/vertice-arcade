@@ -30,15 +30,15 @@ export const GAME_REGISTRY: readonly GameCatalogItem[] = [
     genre: 'trivia',
     genreLabel: 'Trivia Multijugador',
     description:
-      'Duelo competitivo de preguntas elaboradas por categoría y dificultad, puntuando acierto, velocidad y rachas.',
-    minPlayers: 2,
+      'Duelo estilo Kahoot por puntos de acierto, velocidad en milisegundos y rachas en 8 categorías de cultura general.',
+    minPlayers: 1,
     maxPlayers: 8,
     durationLabel: '5–8 min por partida',
     coverImage: '/src/assets/images/game_cover_trivia_1797200712321.jpg',
     accentHex: '#38BDF8',
     controlLayout: 'TRIVIA_OPTIONS',
-    controlSummary: 'Cuatro tarjetas de respuesta táctiles con bloqueo inmediato tras responder.',
-    availability: 'COMING_STAGE_4',
+    controlSummary: 'Cuatro tarjetas de respuesta táctiles con bloqueo inmediato y puntaje por rapidez.',
+    availability: 'PLAYABLE',
   },
 ];
 

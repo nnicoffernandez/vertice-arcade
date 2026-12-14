@@ -191,6 +191,59 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('room:state', result.room);
     });
 
+    socket.on('host:startGame', (payload, callback) => {
+      const result = roomManager.startGame(socket.id, payload?.gameId ?? '');
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+      io.to(result.room.code).emit('trivia:state', result.room.trivia);
+    });
+
+    socket.on('host:returnToLobby', (callback) => {
+      const result = roomManager.returnToLobby(socket.id);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+
+      callback({ ok: true });
+      io.to(result.room.code).emit('trivia:state', null);
+      io.to(result.room.code).emit('room:state', result.room);
+    });
+
+    socket.on('trivia:updateConfig', (payload, callback) => {
+      const result = roomManager.updateTriviaConfig(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('trivia:startMatch', (callback) => {
+      const result = roomManager.startTriviaMatch(socket.id);
+      callback(result);
+    });
+
+    socket.on('trivia:nextPhase', (callback) => {
+      const result = roomManager.nextTriviaPhase(socket.id);
+      callback(result);
+    });
+
+    socket.on('trivia:playAgain', (payload, callback) => {
+      const result = roomManager.playTriviaAgain(socket.id, payload?.keepSettings ?? true);
+      callback(result);
+    });
+
+    socket.on('trivia:submitAnswer', (payload, callback) => {
+      const result = roomManager.submitTriviaAnswer(
+        socket.id,
+        Number(payload?.questionIndex),
+        payload?.optionIndex,
+      );
+      callback(result);
+    });
+
     socket.on('host:transferHost', (payload, callback) => {
       const result = roomManager.transferHost(socket.id, payload?.targetPlayerId ?? '');
       if (!result.ok) {

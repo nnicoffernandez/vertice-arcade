@@ -23,7 +23,9 @@ import type { ControlLayoutType, RoomState } from '../shared/types.ts';
 interface HostLobbyViewProps {
   room: RoomState;
   controlSnapshots: PlayerControlSnapshot[];
+  actionError?: string | null;
   onSelectGame: (gameId: string) => void;
+  onStartGame: (gameId: string) => void;
   onSetControlTestLayout: (layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null) => void;
   onResetControlTestInputs: () => void;
   onSetRoomLock: (locked: boolean) => void;
@@ -39,7 +41,9 @@ const CONTROL_LAYOUT_ORDER: readonly Exclude<ControlLayoutType, 'LOBBY_WAITING'>
 export function HostLobbyView({
   room,
   controlSnapshots,
+  actionError,
   onSelectGame,
+  onStartGame,
   onSetControlTestLayout,
   onResetControlTestInputs,
   onSetRoomLock,
@@ -113,6 +117,15 @@ export function HostLobbyView({
               Se perdió temporalmente la conexión con el servidor. Intentando reconectar
               automáticamente...
             </span>
+          </div>
+        )}
+
+        {actionError && (
+          <div
+            role="alert"
+            className="mb-6 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+          >
+            {actionError}
           </div>
         )}
 
@@ -387,7 +400,13 @@ export function HostLobbyView({
                           <span className="text-slate-400">
                             {isSelected ? 'Seleccionado en sala' : 'Tocar para destacar'}
                           </span>
-                          <span className="font-medium text-slate-300">Etapa 4</span>
+                          <span
+                            className={`font-semibold ${
+                              game.availability === 'PLAYABLE' ? 'text-emerald-300' : 'text-slate-400'
+                            }`}
+                          >
+                            {game.availability === 'PLAYABLE' ? 'Disponible' : 'Próximamente'}
+                          </span>
                         </div>
                       </div>
                     </button>
@@ -408,14 +427,27 @@ export function HostLobbyView({
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    disabled
-                    title="Los videojuegos jugables se implementarán en la Etapa 4"
-                    className="min-h-[44px] rounded-xl bg-white/10 px-5 py-2.5 text-xs font-semibold text-slate-400 cursor-not-allowed whitespace-nowrap shrink-0"
-                  >
-                    Iniciar partida (Etapa 4)
-                  </button>
+                  {selectedGame.availability === 'PLAYABLE' ? (
+                    <button
+                      type="button"
+                      disabled={room.players.length < selectedGame.minPlayers}
+                      onClick={() => onStartGame(selectedGame.id)}
+                      className="min-h-[44px] rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-[#090B10] hover:bg-amber-300 disabled:bg-white/10 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+                    >
+                      {room.players.length < selectedGame.minPlayers
+                        ? `Esperando jugador (${room.players.length}/${selectedGame.minPlayers})`
+                        : `Abrir ${selectedGame.title}`}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      title="Este juego se habilitará en la siguiente parte de la Etapa 4"
+                      className="min-h-[44px] rounded-xl bg-white/10 px-5 py-2.5 text-xs font-semibold text-slate-400 cursor-not-allowed whitespace-nowrap shrink-0"
+                    >
+                      Próximamente (Karts)
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -32,6 +32,7 @@ interface MobileLobbyViewProps {
   onUpdateNickname: (nickname: string) => void;
   onUpdateColor: (colorId: string) => void;
   onSelectGame: (gameId: string) => void;
+  onStartGame: (gameId: string) => void;
   onSetControlTestLayout: (layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null) => void;
   onTransferHost: (targetPlayerId: string) => void;
   onKickPlayer: (targetPlayerId: string) => void;
@@ -47,6 +48,7 @@ export function MobileLobbyView({
   onUpdateNickname,
   onUpdateColor,
   onSelectGame,
+  onStartGame,
   onSetControlTestLayout,
   onTransferHost,
   onKickPlayer,
@@ -276,7 +278,8 @@ export function MobileLobbyView({
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold text-slate-100">{game.title}</p>
                         <p className="text-xs text-slate-400">
-                          {game.genreLabel} · Etapa 4
+                          {game.genreLabel} ·{' '}
+                          {game.availability === 'PLAYABLE' ? 'Disponible' : 'Próximamente'}
                         </p>
                       </div>
                       <span className="text-xs font-semibold text-amber-400 shrink-0">
@@ -286,6 +289,16 @@ export function MobileLobbyView({
                   );
                 })}
               </div>
+
+              {selectedGame && selectedGame.availability === 'PLAYABLE' && (
+                <button
+                  type="button"
+                  onClick={() => onStartGame(selectedGame.id)}
+                  className="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-[#090B10] cursor-pointer"
+                >
+                  Abrir {selectedGame.title} en la sala
+                </button>
+              )}
 
               <div className="mt-4 border-t border-white/10 pt-4">
                 <p className="text-xs font-medium text-slate-400">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
+import { TriviaGameController } from './components/controllers/TriviaGameController.tsx';
 import {
   clearPlayerSession,
   clearTvSession,
@@ -15,11 +16,13 @@ import {
   type ControlInputPayload,
   type PlayerControlSnapshot,
 } from './shared/controlSchemas.ts';
+import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
 import { HomeView } from './views/HomeView.tsx';
 import { HostLobbyView } from './views/HostLobbyView.tsx';
 import { MobileJoinView } from './views/MobileJoinView.tsx';
 import { MobileLobbyView } from './views/MobileLobbyView.tsx';
+import { TriviaTvView } from './views/TriviaTvView.tsx';
 
 type AppView = 'HOME' | 'HOST_LOBBY' | 'MOBILE_JOIN' | 'MOBILE_LOBBY';
 
@@ -181,6 +184,10 @@ export default function App() {
       setControlSnapshots(snapshots);
     };
 
+    const handleTriviaState = (trivia: TriviaPublicState | null) => {
+      setRoom((prev) => (prev ? { ...prev, trivia } : prev));
+    };
+
     const handleRoomClosed = (payload: { reason: string }) => {
       clearPlayerSession(true);
       clearTvSession();
@@ -213,6 +220,7 @@ export default function App() {
     socket.on('connect', handleConnect);
     socket.on('room:state', handleRoomState);
     socket.on('control:snapshot', handleControlSnapshot);
+    socket.on('trivia:state', handleTriviaState);
     socket.on('room:closed', handleRoomClosed);
     socket.on('room:kicked', handleRoomKicked);
     socket.on('session:replaced', handleSessionReplaced);
@@ -225,6 +233,7 @@ export default function App() {
       socket.off('connect', handleConnect);
       socket.off('room:state', handleRoomState);
       socket.off('control:snapshot', handleControlSnapshot);
+      socket.off('trivia:state', handleTriviaState);
       socket.off('room:closed', handleRoomClosed);
       socket.off('room:kicked', handleRoomKicked);
       socket.off('session:replaced', handleSessionReplaced);
@@ -427,12 +436,106 @@ export default function App() {
     socket.emit('control:input', payload);
   };
 
+  const handleStartGame = (gameId: string) => {
+    const socket = getSocket();
+    socket.emit('host:startGame', { gameId }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleReturnToLobby = () => {
+    const socket = getSocket();
+    socket.emit('host:returnToLobby', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleUpdateTriviaConfig = (partial: Partial<TriviaConfig>) => {
+    const socket = getSocket();
+    socket.emit('trivia:updateConfig', partial, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleStartTriviaMatch = () => {
+    const socket = getSocket();
+    socket.emit('trivia:startMatch', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleNextTriviaPhase = () => {
+    const socket = getSocket();
+    socket.emit('trivia:nextPhase', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handlePlayTriviaAgain = (keepSettings: boolean) => {
+    const socket = getSocket();
+    socket.emit('trivia:playAgain', { keepSettings }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleSubmitTriviaAnswer = (questionIndex: number, optionIndex: 0 | 1 | 2 | 3) => {
+    const socket = getSocket();
+    socket.emit('trivia:submitAnswer', { questionIndex, optionIndex }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
   if (view === 'HOST_LOBBY' && room) {
+    if (room.activeGameId === 'mente-maestra' && room.trivia) {
+      return (
+        <TriviaTvView
+          room={room}
+          trivia={room.trivia}
+          actionError={errorMessage}
+          onUpdateConfig={handleUpdateTriviaConfig}
+          onStartMatch={handleStartTriviaMatch}
+          onNextPhase={handleNextTriviaPhase}
+          onPlayAgain={handlePlayTriviaAgain}
+          onReturnToLobby={handleReturnToLobby}
+        />
+      );
+    }
+
     return (
       <HostLobbyView
         room={room}
         controlSnapshots={controlSnapshots}
+        actionError={errorMessage}
         onSelectGame={handleSelectGame}
+        onStartGame={handleStartGame}
         onSetControlTestLayout={handleSetControlTestLayout}
         onResetControlTestInputs={handleResetControlTestInputs}
         onSetRoomLock={handleSetRoomLock}
@@ -444,6 +547,24 @@ export default function App() {
   if (view === 'MOBILE_LOBBY' && room && currentPlayerId) {
     const currentPlayer: Player | undefined = room.players.find((p) => p.id === currentPlayerId);
     if (currentPlayer) {
+      if (room.activeGameId === 'mente-maestra' && room.trivia) {
+        return (
+          <TriviaGameController
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            trivia={room.trivia}
+            isConnected={socketStatus === 'connected'}
+            actionError={errorMessage}
+            onUpdateConfig={handleUpdateTriviaConfig}
+            onStartMatch={handleStartTriviaMatch}
+            onNextPhase={handleNextTriviaPhase}
+            onPlayAgain={handlePlayTriviaAgain}
+            onReturnToLobby={handleReturnToLobby}
+            onSubmitAnswer={handleSubmitTriviaAnswer}
+          />
+        );
+      }
+
       const activeSchema = room.activeControlTestLayout
         ? getControlSchemaForLayout(room.activeControlTestLayout)
         : null;
@@ -473,6 +594,7 @@ export default function App() {
           onUpdateNickname={handleUpdateNickname}
           onUpdateColor={handleUpdateColor}
           onSelectGame={handleSelectGame}
+          onStartGame={handleStartGame}
           onSetControlTestLayout={handleSetControlTestLayout}
           onTransferHost={handleTransferHost}
           onKickPlayer={handleKickPlayer}

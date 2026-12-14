@@ -2,6 +2,7 @@ import type {
   ControlInputPayload,
   PlayerControlSnapshot,
 } from './controlSchemas.ts';
+import type { TriviaConfig, TriviaPublicState } from './triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './types.ts';
 
 export type ActionResult<T = void> =
@@ -49,6 +50,13 @@ export interface ClientToServerEvents {
     payload: { gameId: string | null },
     callback: (result: ActionResult) => void,
   ) => void;
+  'host:startGame': (
+    payload: { gameId: string },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'host:returnToLobby': (
+    callback: (result: ActionResult) => void,
+  ) => void;
   'host:transferHost': (
     payload: { targetPlayerId: string },
     callback: (result: ActionResult) => void,
@@ -72,6 +80,24 @@ export interface ClientToServerEvents {
     callback: (result: ActionResult) => void,
   ) => void;
   'control:input': (payload: ControlInputPayload) => void;
+  'trivia:updateConfig': (
+    payload: Partial<TriviaConfig>,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'trivia:startMatch': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'trivia:nextPhase': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'trivia:playAgain': (
+    payload: { keepSettings?: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'trivia:submitAnswer': (
+    payload: { questionIndex: number; optionIndex: 0 | 1 | 2 | 3 },
+    callback: (result: ActionResult) => void,
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -81,4 +107,5 @@ export interface ServerToClientEvents {
   'player:updated': (player: Player) => void;
   'session:replaced': (payload: { reason: string }) => void;
   'control:snapshot': (snapshots: PlayerControlSnapshot[]) => void;
+  'trivia:state': (trivia: TriviaPublicState | null) => void;
 }

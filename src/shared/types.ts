@@ -82,6 +82,8 @@ export const PLAYER_COLORS: readonly PlayerColorSlot[] = [
   },
 ] as const;
 
+import type { TriviaPublicState } from './triviaTypes.ts';
+
 export type RoomStatus = 'LOBBY' | 'IN_GAME' | 'RESULTS';
 
 export interface Player {
@@ -103,7 +105,9 @@ export interface RoomState {
   status: RoomStatus;
   createdAt: number;
   selectedGameId: string | null;
+  activeGameId: string | null;
   activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
+  trivia: TriviaPublicState | null;
   tvConnected: boolean;
   locked: boolean;
   players: Player[];

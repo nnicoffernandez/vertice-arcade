@@ -35,6 +35,9 @@ async function startServer(): Promise<void> {
     onControlSnapshotsUpdated: (roomCode, snapshots) => {
       io.to(roomCode).emit('control:snapshot', snapshots);
     },
+    onTriviaStateUpdated: (roomCode, trivia) => {
+      io.to(roomCode).emit('trivia:state', trivia);
+    },
     onRoomExpired: (closedCode, playerSocketIds) => {
       for (const targetId of playerSocketIds) {
         const targetSocket = io.sockets.sockets.get(targetId);

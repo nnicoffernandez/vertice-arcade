@@ -5,6 +5,7 @@ import type {
 } from '../src/shared/controlSchemas.ts';
 import type { ReconnectErrorCode } from '../src/shared/events.ts';
 import { getGameById } from '../src/shared/gameRegistry.ts';
+import type { TriviaConfig, TriviaPublicState } from '../src/shared/triviaTypes.ts';
 import {
   DEFAULT_PLAYER_GRACE_MS,
   DEFAULT_TV_GRACE_MS,
@@ -18,6 +19,7 @@ import {
   type PlayerColorSlot,
   type RoomState,
 } from '../src/shared/types.ts';
+import { TriviaMatchEngine, type TriviaTimingOptions } from './triviaEngine.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -35,7 +37,10 @@ interface InternalRoom {
   status: 'LOBBY' | 'IN_GAME' | 'RESULTS';
   createdAt: number;
   selectedGameId: string | null;
+  activeGameId: string | null;
   activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
+  usedTriviaQuestionIds: Set<string>;
+  triviaEngine: TriviaMatchEngine | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   controlSnapshots: Map<string, PlayerControlSnapshot>;
@@ -44,8 +49,10 @@ interface InternalRoom {
 export interface RoomManagerOptions {
   playerGraceMs?: number;
   tvGraceMs?: number;
+  triviaTimings?: TriviaTimingOptions;
   onRoomUpdated?: (room: RoomState) => void;
   onControlSnapshotsUpdated?: (roomCode: string, snapshots: PlayerControlSnapshot[]) => void;
+  onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
@@ -57,18 +64,22 @@ export class RoomManager {
   >();
   private readonly playerGraceMs: number;
   private readonly tvGraceMs: number;
+  private readonly triviaTimings?: TriviaTimingOptions;
   private readonly onRoomUpdated?: (room: RoomState) => void;
   private readonly onControlSnapshotsUpdated?: (
     roomCode: string,
     snapshots: PlayerControlSnapshot[],
   ) => void;
+  private readonly onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
   private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
   constructor(options: RoomManagerOptions = {}) {
     this.playerGraceMs = options.playerGraceMs ?? DEFAULT_PLAYER_GRACE_MS;
     this.tvGraceMs = options.tvGraceMs ?? DEFAULT_TV_GRACE_MS;
+    this.triviaTimings = options.triviaTimings;
     this.onRoomUpdated = options.onRoomUpdated;
     this.onControlSnapshotsUpdated = options.onControlSnapshotsUpdated;
+    this.onTriviaStateUpdated = options.onTriviaStateUpdated;
     this.onRoomExpired = options.onRoomExpired;
   }
 
@@ -91,8 +102,11 @@ export class RoomManager {
       locked: false,
       status: 'LOBBY',
       createdAt: Date.now(),
-      selectedGameId: 'apex-karts',
+      selectedGameId: 'mente-maestra',
+      activeGameId: null,
       activeControlTestLayout: null,
+      usedTriviaQuestionIds: new Set(),
+      triviaEngine: null,
       players: [],
       playerDisconnectTimers: new Map(),
       controlSnapshots: new Map(),
@@ -221,6 +235,7 @@ export class RoomManager {
           role: 'PLAYER',
           playerId: existingPlayer.id,
         });
+        room.triviaEngine?.syncPlayers(room.players);
 
         return {
           ok: true,
@@ -280,6 +295,7 @@ export class RoomManager {
 
     room.players.push(player);
     this.socketToRoom.set(socketId, { code, role: 'PLAYER', playerId: player.id });
+    room.triviaEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -376,6 +392,7 @@ export class RoomManager {
     if (!room.players.some((p) => p.isHost)) {
       this.promoteNextHost(room);
     }
+    room.triviaEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -402,6 +419,7 @@ export class RoomManager {
     }
 
     player.nickname = validation.nickname;
+    room.triviaEngine?.syncPlayers(room.players);
     return {
       ok: true,
       room: this.toPublicRoomState(room),
@@ -434,6 +452,7 @@ export class RoomManager {
     player.colorId = chosenColor.id;
     player.colorHex = chosenColor.hex;
     player.emblem = chosenColor.emblem;
+    room.triviaEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -460,6 +479,154 @@ export class RoomManager {
       ok: true,
       room: this.toPublicRoomState(auth.room),
     };
+  }
+
+  startGame(
+    socketId: string,
+    gameId: string,
+  ): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const game = getGameById(gameId);
+    if (!game) {
+      return { ok: false, error: 'El juego seleccionado no existe en el catálogo.' };
+    }
+
+    if (game.availability !== 'PLAYABLE') {
+      return { ok: false, error: `${game.title} estará disponible próximamente.` };
+    }
+
+    const { room } = auth;
+    if (room.players.length < game.minPlayers) {
+      return {
+        ok: false,
+        error: `Se necesita al menos ${game.minPlayers} jugador en la sala para iniciar ${game.title}.`,
+      };
+    }
+
+    room.triviaEngine?.dispose();
+    room.triviaEngine = null;
+    room.activeControlTestLayout = null;
+    room.controlSnapshots.clear();
+    room.selectedGameId = game.id;
+    room.activeGameId = game.id;
+    room.status = 'IN_GAME';
+
+    if (game.id === 'mente-maestra') {
+      room.triviaEngine = new TriviaMatchEngine({
+        players: room.players,
+        usedQuestionIds: room.usedTriviaQuestionIds,
+        timings: this.triviaTimings,
+        onStateChanged: (triviaState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'mente-maestra') {
+            return;
+          }
+          room.status = triviaState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
+          this.onTriviaStateUpdated?.(room.code, triviaState);
+          if (triviaState.phase === 'PODIUM') {
+            for (const p of room.players) {
+              const standing = triviaState.standings.find((s) => s.playerId === p.id);
+              if (standing) {
+                p.score = standing.score;
+              }
+            }
+            this.onRoomUpdated?.(this.toPublicRoomState(room));
+          }
+        },
+      });
+    }
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  returnToLobby(socketId: string): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    room.triviaEngine?.dispose();
+    room.triviaEngine = null;
+    room.activeGameId = null;
+    room.status = 'LOBBY';
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  updateTriviaConfig(
+    socketId: string,
+    partial: Partial<TriviaConfig>,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'mente-maestra' || !auth.room.triviaEngine) {
+      return { ok: false, error: 'La partida de Trivia no está abierta.' };
+    }
+    return auth.room.triviaEngine.updateConfig(partial);
+  }
+
+  startTriviaMatch(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'mente-maestra' || !auth.room.triviaEngine) {
+      return { ok: false, error: 'La partida de Trivia no está abierta.' };
+    }
+    return auth.room.triviaEngine.startMatch();
+  }
+
+  nextTriviaPhase(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'mente-maestra' || !auth.room.triviaEngine) {
+      return { ok: false, error: 'La partida de Trivia no está abierta.' };
+    }
+    return auth.room.triviaEngine.nextPhaseByHost();
+  }
+
+  playTriviaAgain(
+    socketId: string,
+    keepSettings = true,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'mente-maestra' || !auth.room.triviaEngine) {
+      return { ok: false, error: 'La partida de Trivia no está abierta.' };
+    }
+    return auth.room.triviaEngine.playAgain(keepSettings);
+  }
+
+  submitTriviaAnswer(
+    socketId: string,
+    questionIndex: number,
+    optionIndex: 0 | 1 | 2 | 3,
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'mente-maestra' || !room.triviaEngine) {
+      return { ok: false, error: 'No hay ninguna ronda de Trivia activa.' };
+    }
+    return room.triviaEngine.submitAnswer(player.id, questionIndex, optionIndex);
   }
 
   transferHost(
@@ -531,6 +698,7 @@ export class RoomManager {
     if (wasHost) {
       this.promoteNextHost(room);
     }
+    room.triviaEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -781,6 +949,7 @@ export class RoomManager {
       if (wasHost) {
         this.promoteNextHost(currentRoom);
       }
+      currentRoom.triviaEngine?.syncPlayers(currentRoom.players);
 
       this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
       if (removedSnapshot) {
@@ -792,6 +961,7 @@ export class RoomManager {
     }, this.playerGraceMs);
 
     room.playerDisconnectTimers.set(player.id, timer);
+    room.triviaEngine?.syncPlayers(room.players);
 
     return { updatedRoom: this.toPublicRoomState(room) };
   }
@@ -841,6 +1011,7 @@ export class RoomManager {
     if (wasHost) {
       this.promoteNextHost(room);
     }
+    room.triviaEngine?.syncPlayers(room.players);
 
     return {
       updatedRoom: this.toPublicRoomState(room),
@@ -857,6 +1028,8 @@ export class RoomManager {
 
   dispose(): void {
     for (const room of this.rooms.values()) {
+      room.triviaEngine?.dispose();
+      room.triviaEngine = null;
       if (room.tvDisconnectTimer) {
         clearTimeout(room.tvDisconnectTimer);
       }
@@ -870,6 +1043,8 @@ export class RoomManager {
   }
 
   private destroyRoom(room: InternalRoom): string[] {
+    room.triviaEngine?.dispose();
+    room.triviaEngine = null;
     if (room.tvDisconnectTimer) {
       clearTimeout(room.tvDisconnectTimer);
       room.tvDisconnectTimer = null;
@@ -1050,7 +1225,9 @@ export class RoomManager {
       status: room.status,
       createdAt: room.createdAt,
       selectedGameId: room.selectedGameId,
+      activeGameId: room.activeGameId,
       activeControlTestLayout: room.activeControlTestLayout,
+      trivia: room.triviaEngine ? room.triviaEngine.getPublicState() : null,
       tvConnected: room.tvConnected,
       locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,

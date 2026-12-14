@@ -7,7 +7,7 @@ Plataforma web multijugador en tiempo real exclusivamente online, donde una comp
 - **Etapa 1 (Completada)**: Plataforma principal, estética Neo-Arcade Oscuro para TV, creación de salas online con código único y código QR funcional, ingreso desde celulares, límite estricto de 8 jugadores por sala, sistema de anfitrión y catálogo inicial.
 - **Etapa 2 (Completada)**: Reconexión automática ante cortes de red, identificación persistente por token de sesión, recuperación tras recarga o cierre del navegador, control completo del anfitrión desde el celular (elegir juego, transferir anfitrión, bloquear sala, retirar jugadores, cerrar sala), transferencia determinista y limpieza automática de sesiones expiradas.
 - **Etapa 3 (Completada)**: Arquitectura reutilizable de controles táctiles (`ControlSchema` y `ControlRenderer`), mando horizontal multi-touch de carreras (`KART_HORIZONTAL`), mando de trivia con bloqueo de respuesta (`TRIVIA_OPTIONS`), mando direccional de acción/combate (`ACTION_COMBAT`), feedback háptico seguro y probador en vivo conectado a la pantalla principal.
-- **Próxima etapa**: Etapa 4 — Primeros videojuegos jugables (Carreras de Karts + Trivia Multijugador).
+- **Etapa 4 — Parte 1 (En prueba)**: Videojuego completo **Mente Maestra (Trivia Multijugador estilo Kahoot)** con 154 preguntas verificables en 8 categorías, dificultad Media/Difícil/Experta, sistema anti-repetición por sala, puntuación por velocidad en milisegundos + rachas, gráficos de distribución en pantalla, audio sintetizado y podio final. Próximo: *Apex Karts*.
 
 ---
 
