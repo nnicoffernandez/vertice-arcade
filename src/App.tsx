@@ -322,10 +322,25 @@ export default function App() {
       ) {
         const target = currentSync.strokes.find((s) => s.id === payload.strokeId);
         if (target) {
-          for (const pt of payload.points) {
-            const last = target.points[target.points.length - 1];
-            if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
-              target.points.push([pt[0], pt[1]]);
+          const startIdx =
+            typeof payload.startIndex === 'number'
+              ? payload.startIndex
+              : target.points.length;
+          if (startIdx <= target.points.length) {
+            const overlap = target.points.length - startIdx;
+            for (let i = overlap; i < payload.points.length; i += 1) {
+              const pt = payload.points[i];
+              const last = target.points[target.points.length - 1];
+              if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
+                target.points.push([pt[0], pt[1]]);
+              }
+            }
+          } else {
+            for (const pt of payload.points) {
+              const last = target.points[target.points.length - 1];
+              if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
+                target.points.push([pt[0], pt[1]]);
+              }
             }
           }
           currentSync.revision = payload.revision;

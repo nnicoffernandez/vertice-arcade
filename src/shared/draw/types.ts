@@ -23,6 +23,7 @@ export type DrawMatchPhase =
   | 'WORD_CHOICE'
   | 'DRAWING'
   | 'REVEAL'
+  | 'LEADERBOARD'
   | 'PODIUM';
 
 export type DrawTool = 'brush' | 'eraser';
@@ -180,6 +181,7 @@ export interface DrawStrokeAppendPayload {
   matchId: string;
   roundIndex: number;
   strokeId: string;
+  startIndex?: number;
   points: DrawPoint[];
 }
 
@@ -206,6 +208,7 @@ export interface DrawStrokeAppendBroadcast {
   roundIndex: number;
   revision: number;
   strokeId: string;
+  startIndex: number;
   points: DrawPoint[];
 }
 

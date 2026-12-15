@@ -13,6 +13,7 @@ interface CountryGeometryBucket {
   isoNumericId: string;
   englishName: string;
   spanishName: string;
+  isAntarctica: boolean;
   polygons: PolygonRings[];
   bboxes: Array<{ minLon: number; minLat: number; maxLon: number; maxLat: number }>;
   globalBbox: { minLon: number; minLat: number; maxLon: number; maxLat: number };
@@ -55,6 +56,61 @@ function normalizeIsoId(raw: string | number | undefined): string | null {
   return str.padStart(3, '0');
 }
 
+function unwrapRing(ring: Ring): Ring {
+  if (ring.length === 0) return [];
+  const out: Ring = [];
+  let prevLon = ring[0][0];
+  out.push([prevLon, ring[0][1]]);
+
+  for (let i = 1; i < ring.length; i += 1) {
+    let lon = ring[i][0];
+    const lat = ring[i][1];
+    while (lon - prevLon > 180) lon -= 360;
+    while (lon - prevLon < -180) lon += 360;
+    out.push([lon, lat]);
+    prevLon = lon;
+  }
+  return out;
+}
+
+function preparePolygonRings(rawPoly: PolygonRings, isAntarctica: boolean): PolygonRings {
+  const prepared: PolygonRings = [];
+  for (const rawRing of rawPoly) {
+    if (rawRing.length < 3) continue;
+
+    if (isAntarctica) {
+      let maxLat = -90;
+      for (const pt of rawRing) {
+        if (pt[1] > maxLat) maxLat = pt[1];
+      }
+      if (maxLat <= -89.2) {
+        continue;
+      }
+      const open = unwrapRing(rawRing.slice(0, -1));
+      if (open.length < 3) continue;
+
+      const firstLon = open[0][0];
+      const firstLat = open[0][1];
+      const lastLon = open[open.length - 1][0];
+      if (Math.abs(lastLon - firstLon) >= 300) {
+        const dir = lastLon >= firstLon ? 1 : -1;
+        const endLon = firstLon + dir * 360;
+        prepared.push([
+          ...open,
+          [endLon, firstLat],
+          [endLon, -90],
+          [firstLon, -90],
+          [firstLon, firstLat],
+        ]);
+        continue;
+      }
+    }
+
+    prepared.push(unwrapRing(rawRing));
+  }
+  return prepared;
+}
+
 function computeRingBbox(ring: Ring): { minLon: number; minLat: number; maxLon: number; maxLat: number } {
   let minLon = Infinity;
   let minLat = Infinity;
@@ -76,11 +132,6 @@ function pointInRing(lon: number, lat: number, ring: Ring): boolean {
     const yi = ring[i][1];
     const xj = ring[j][0];
     const yj = ring[j][1];
-
-    // Saltar eventuales aristas que crucen ±180° en datos crudos
-    if (Math.abs(xj - xi) > 180) {
-      continue;
-    }
 
     const intersects = yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
     if (intersects) {
@@ -105,6 +156,27 @@ function pointInPolygonWithHoles(lon: number, lat: number, polygon: PolygonRings
   return true;
 }
 
+function pointMatchesUnwrappedPolygon(
+  normLon: number,
+  lat: number,
+  polygon: PolygonRings,
+  bbox: { minLon: number; minLat: number; maxLon: number; maxLat: number },
+): boolean {
+  if (lat < bbox.minLat - 0.01 || lat > bbox.maxLat + 0.01) {
+    return false;
+  }
+  for (const shift of [0, -360, 360]) {
+    const testLon = normLon + shift;
+    if (testLon < bbox.minLon - 0.01 || testLon > bbox.maxLon + 0.01) {
+      continue;
+    }
+    if (pointInPolygonWithHoles(testLon, lat, polygon)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function closestPointOnSegmentKm(
   lat: number,
   lon: number,
@@ -116,19 +188,10 @@ function closestPointOnSegmentKm(
   const lon2 = b[0];
   const lat2 = b[1];
 
-  // Si una arista cruza el antimeridiano ±180°, evaluar extremos por seguridad
-  if (Math.abs(lon2 - lon1) > 180) {
-    const dA = haversineKm(lat, lon, lat1, lon1);
-    const dB = haversineKm(lat, lon, lat2, lon2);
-    return dA <= dB
-      ? { distKm: dA, nearestLat: lat1, nearestLon: lon1 }
-      : { distKm: dB, nearestLat: lat2, nearestLon: lon2 };
-  }
-
   const cosLat = Math.max(0.08, Math.cos(toRadians(lat)));
   let dLonP = lon - lon1;
-  if (dLonP > 180) dLonP -= 360;
-  if (dLonP < -180) dLonP += 360;
+  while (dLonP > 180) dLonP -= 360;
+  while (dLonP < -180) dLonP += 360;
 
   const dx = (lon2 - lon1) * cosLat;
   const dy = lat2 - lat1;
@@ -175,8 +238,9 @@ function initAtlas(): void {
     if (!isoId) {
       continue;
     }
+    const isAntarctica = isoId === '010';
 
-    const polygons: PolygonRings[] =
+    const rawPolygons: PolygonRings[] =
       feature.geometry.type === 'Polygon'
         ? [feature.geometry.coordinates as PolygonRings]
         : (feature.geometry.coordinates as PolygonRings[]);
@@ -189,6 +253,7 @@ function initAtlas(): void {
         isoNumericId: isoId,
         englishName,
         spanishName,
+        isAntarctica,
         polygons: [],
         bboxes: [],
         globalBbox: {
@@ -202,7 +267,8 @@ function initAtlas(): void {
       allCountryBuckets.push(bucket);
     }
 
-    for (const poly of polygons) {
+    for (const rawPoly of rawPolygons) {
+      const poly = preparePolygonRings(rawPoly, isAntarctica);
       if (poly.length === 0 || poly[0].length < 3) {
         continue;
       }
@@ -230,26 +296,12 @@ export function getCountrySpanishName(isoNumericId: string): string | null {
 export function findCountryAtPoint(lat: number, lon: number): { isoNumericId: string; name: string } | null {
   const normLon = normalizeLon(lon);
   for (const bucket of allCountryBuckets) {
-    if (
-      lat < bucket.globalBbox.minLat - 0.05 ||
-      lat > bucket.globalBbox.maxLat + 0.05 ||
-      normLon < bucket.globalBbox.minLon - 0.05 ||
-      normLon > bucket.globalBbox.maxLon + 0.05
-    ) {
+    if (lat < bucket.globalBbox.minLat - 0.05 || lat > bucket.globalBbox.maxLat + 0.05) {
       continue;
     }
 
     for (let i = 0; i < bucket.polygons.length; i += 1) {
-      const bbox = bucket.bboxes[i];
-      if (
-        lat < bbox.minLat - 0.01 ||
-        lat > bbox.maxLat + 0.01 ||
-        normLon < bbox.minLon - 0.01 ||
-        normLon > bbox.maxLon + 0.01
-      ) {
-        continue;
-      }
-      if (pointInPolygonWithHoles(normLon, lat, bucket.polygons[i])) {
+      if (pointMatchesUnwrappedPolygon(normLon, lat, bucket.polygons[i], bucket.bboxes[i])) {
         return { isoNumericId: bucket.isoNumericId, name: bucket.spanishName };
       }
     }
@@ -277,21 +329,13 @@ export function evaluatePointAgainstCountry(
   }
 
   for (let i = 0; i < bucket.polygons.length; i += 1) {
-    const bbox = bucket.bboxes[i];
-    if (
-      lat >= bbox.minLat - 0.01 &&
-      lat <= bbox.maxLat + 0.01 &&
-      normLon >= bbox.minLon - 0.01 &&
-      normLon <= bbox.maxLon + 0.01
-    ) {
-      if (pointInPolygonWithHoles(normLon, lat, bucket.polygons[i])) {
-        return {
-          inside: true,
-          distanceKm: 0,
-          nearestTargetLat: lat,
-          nearestTargetLon: normLon,
-        };
-      }
+    if (pointMatchesUnwrappedPolygon(normLon, lat, bucket.polygons[i], bucket.bboxes[i])) {
+      return {
+        inside: true,
+        distanceKm: 0,
+        nearestTargetLat: lat,
+        nearestTargetLon: normLon,
+      };
     }
   }
 
@@ -304,6 +348,10 @@ export function evaluatePointAgainstCountry(
       for (let i = 0; i < ring.length; i += 1) {
         const a = ring[i];
         const b = ring[(i + 1) % ring.length];
+        // Saltar segmentos artificiales de cierre en el Polo Sur
+        if (bucket.isAntarctica && a[1] <= -89.9 && b[1] <= -89.9) {
+          continue;
+        }
         const res = closestPointOnSegmentKm(lat, normLon, a, b);
         if (res.distKm < bestDistKm) {
           bestDistKm = res.distKm;

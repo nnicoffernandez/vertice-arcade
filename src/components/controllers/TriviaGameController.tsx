@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { PlayerAvatarBadge } from '../PlayerAvatarBadge.tsx';
+import { RoundLeaderboard } from '../RoundLeaderboard.tsx';
 import { supportsHaptics, triggerHaptic } from '../../services/haptics.ts';
 import {
   TRIVIA_CATEGORIES,
@@ -517,32 +518,56 @@ export function TriviaGameController({
         {/* ================= LEADERBOARD ================= */}
         {trivia.phase === 'LEADERBOARD' && (
           <div className="flex flex-1 flex-col justify-center gap-4">
-            <div className="rounded-2xl border border-white/10 bg-[#121620] p-6 text-center">
-              <p className="text-xs font-semibold text-amber-400">Tabla intermedia</p>
-              <h1 className="mt-2 font-display text-3xl font-bold text-slate-50">
+            <div className="rounded-2xl border border-white/10 bg-[#121620] p-5 text-center">
+              <p className="text-xs font-semibold text-amber-400">
+                Tras pregunta {trivia.currentQuestionIndex + 1} de {trivia.totalQuestions}
+              </p>
+              <h1 className="mt-1 font-display text-2xl font-bold text-slate-50">
                 Vas en el {myStanding?.rank ?? 1}.º puesto
               </h1>
-              <p className="mt-2 font-mono text-2xl font-bold text-amber-400 tabular-nums">
-                {(myStanding?.score ?? 0).toLocaleString('es-AR')} pts
-              </p>
+              <div className="mt-2 flex items-center justify-center gap-3 font-mono tabular-nums">
+                <span className="text-2xl font-bold text-amber-400">
+                  {(myStanding?.score ?? 0).toLocaleString('es-AR')} pts
+                </span>
+                <span
+                  className={`text-xs font-bold ${
+                    (myStanding?.lastRoundPoints ?? 0) > 0 ? 'text-emerald-300' : 'text-slate-400'
+                  }`}
+                >
+                  +{(myStanding?.lastRoundPoints ?? 0).toLocaleString('es-AR')} ronda
+                </span>
+              </div>
               {myStanding && myStanding.streak >= 2 && (
-                <p className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-300">
-                  <Flame className="h-4 w-4" />
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                  <Flame className="h-3.5 w-3.5" />
                   <span>Racha activa x{myStanding.streak}</span>
                 </p>
               )}
             </div>
 
-            {currentPlayer.isHost && (
-              <button
-                type="button"
-                onClick={onNextPhase}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-bold text-[#090B10] cursor-pointer"
-              >
-                <span>Siguiente pregunta</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            )}
+            <RoundLeaderboard
+              compact
+              title="Posiciones acumuladas"
+              subtitle="Tabla completa"
+              accent="amber"
+              remainingSec={remainingSec}
+              progressPct={progressPct}
+              nextLabel="Siguiente pregunta"
+              highlightPlayerId={currentPlayer.id}
+              onNextPhase={currentPlayer.isHost ? onNextPhase : undefined}
+              entries={trivia.standings.map((row) => ({
+                playerId: row.playerId,
+                nickname: row.nickname,
+                colorHex: row.colorHex,
+                emblem: row.emblem,
+                connected: row.connected,
+                rank: row.rank,
+                rankDelta: row.rankDelta,
+                roundPoints: row.lastRoundPoints,
+                totalScore: row.score,
+                metaText: row.streak >= 2 ? `Racha x${row.streak}` : null,
+              }))}
+            />
           </div>
         )}
 

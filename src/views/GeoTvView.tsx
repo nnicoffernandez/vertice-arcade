@@ -6,6 +6,7 @@ import {
   Check,
   Clock,
   Compass,
+  Crown,
   LogOut,
   MapPin,
   Play,
@@ -17,6 +18,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
 import { InteractiveWorldMap } from '../components/geo/InteractiveWorldMap.tsx';
@@ -554,41 +556,65 @@ export function GeoTvView({
           </div>
         )}
 
-        {/* ================= FASE REVEAL ================= */}
+        {/* ================= FASE REVEAL (2/3 Mapa + 1/3 Clasificación Acumulada) ================= */}
         {geo.phase === 'REVEAL' && geo.currentPrompt && (
           <div className="flex flex-1 flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-400/30 bg-[#121620] px-6 py-4">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-300 font-semibold">
-                  <span>
-                    Ronda {geo.currentPrompt.index + 1} / {geo.currentPrompt.total}
-                  </span>
-                  <span aria-hidden="true" className="text-slate-600">
-                    ·
-                  </span>
-                  <span>
-                    {geo.currentPrompt.kind === 'city'
-                      ? `${geo.currentPrompt.name}, ${geo.currentPrompt.countryName ?? ''}`
-                      : geo.currentPrompt.name}
-                  </span>
+            <div className="rounded-2xl border border-emerald-400/30 bg-[#121620] px-6 py-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-300 font-semibold">
+                    <span>
+                      Ronda {geo.currentPrompt.index + 1} / {geo.currentPrompt.total}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-600">
+                      ·
+                    </span>
+                    <span>
+                      {geo.currentPrompt.kind === 'city'
+                        ? `${geo.currentPrompt.name}, ${geo.currentPrompt.countryName ?? ''}`
+                        : geo.currentPrompt.name}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-slate-200">{geo.currentPrompt.fact}</p>
                 </div>
-                <p className="mt-1 text-sm text-slate-200">{geo.currentPrompt.fact}</p>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-400/15 px-3 py-1.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                    <Clock className="h-4 w-4" />
+                    <span>
+                      {geo.currentRoundIndex >= geo.totalRounds - 1
+                        ? `Podio en ${remainingSec}s`
+                        : `Siguiente en ${remainingSec}s`}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onNextPhase}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-[#090B10] hover:bg-emerald-300 cursor-pointer whitespace-nowrap"
+                  >
+                    <span>
+                      {geo.currentRoundIndex >= geo.totalRounds - 1
+                        ? 'Ver podio final'
+                        : 'Siguiente ronda'}
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={onNextPhase}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-[#090B10] hover:bg-emerald-300 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <span>
-                  {geo.currentRoundIndex >= geo.totalRounds - 1 ? 'Ver podio final' : 'Siguiente'}
-                </span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              {geo.phaseEndsAt && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#181E2B]">
+                  <div
+                    className="h-full bg-emerald-400 transition-none"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
-              <div className="lg:col-span-7 overflow-hidden rounded-2xl border border-white/12 min-h-[380px]">
+              <div className="lg:col-span-8 overflow-hidden rounded-2xl border border-white/12 min-h-[420px]">
                 <InteractiveWorldMap
                   mode="tv"
                   revealActive
@@ -607,69 +633,105 @@ export function GeoTvView({
                   onToggleTvFraming={() =>
                     setTvFraming((prev) => (prev === 'auto' ? 'world' : 'auto'))
                   }
-                  className="h-full w-full min-h-[380px]"
+                  className="h-full w-full min-h-[420px]"
                 />
               </div>
 
-              <div className="lg:col-span-5 flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#121620]">
-                <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
-                  <div className="flex items-center gap-2">
-                    <Compass className="h-4 w-4 text-emerald-400" />
-                    <h2 className="font-display text-base font-bold text-slate-50">
-                      Resultados de la ronda
+              <div className="lg:col-span-4 flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#121620]">
+                <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Compass className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <h2 className="truncate font-display text-sm font-bold text-slate-50">
+                      Clasificación acumulada
                     </h2>
                   </div>
-                  <span className="font-mono text-xs text-slate-400 tabular-nums">
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
                     {formatCoordsShort(geo.currentPrompt.targetLat, geo.currentPrompt.targetLon)}
                   </span>
                 </div>
 
                 <div className="flex-1 divide-y divide-white/10 overflow-y-auto">
-                  {geo.roundResults.map((res, idx) => (
-                    <div
-                      key={res.playerId}
-                      className={`flex items-center justify-between gap-3 px-5 py-3 ${
-                        idx === 0 && res.pointsEarned > 0 ? 'bg-emerald-400/[0.06]' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <PlayerAvatarBadge
-                          nickname={res.nickname}
-                          colorHex={res.colorHex}
-                          emblem={res.emblem}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-100">
-                            {res.nickname}
+                  {geo.standings.map((row) => {
+                    const roundInfo = geo.roundResults.find((r) => r.playerId === row.playerId);
+                    const isTopThree = row.rank <= 3;
+                    const rankClass =
+                      row.rank === 1
+                        ? 'text-amber-400'
+                        : row.rank === 2
+                          ? 'text-slate-200'
+                          : row.rank === 3
+                            ? 'text-orange-300'
+                            : 'text-slate-400';
+                    const rowBg =
+                      row.rank === 1
+                        ? 'bg-amber-400/[0.08]'
+                        : isTopThree
+                          ? 'bg-white/[0.025]'
+                          : '';
+
+                    return (
+                      <motion.div
+                        key={row.playerId}
+                        layout
+                        transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                        className={`flex items-center justify-between gap-2.5 px-4 py-2.5 ${rowBg} ${
+                          row.connected ? '' : 'opacity-65'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className={`inline-flex w-7 items-center gap-0.5 font-mono text-xs font-bold tabular-nums shrink-0 ${rankClass}`}>
+                            {row.rank === 1 && <Crown className="h-3.5 w-3.5 shrink-0" />}
+                            <span>{row.rank}.º</span>
+                          </span>
+                          <PlayerAvatarBadge
+                            nickname={row.nickname}
+                            colorHex={row.colorHex}
+                            emblem={row.emblem}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <p className="truncate text-sm font-semibold text-slate-100">
+                                {row.nickname}
+                              </p>
+                              {row.rankDelta > 0 && (
+                                <span className="inline-flex items-center font-mono text-[10px] font-bold text-emerald-300 shrink-0">
+                                  <ArrowUp className="h-3 w-3" />+{row.rankDelta}
+                                </span>
+                              )}
+                              {row.rankDelta < 0 && (
+                                <span className="inline-flex items-center font-mono text-[10px] font-bold text-rose-300 shrink-0">
+                                  <ArrowDown className="h-3 w-3" />{row.rankDelta}
+                                </span>
+                              )}
+                            </div>
+                            <p className="truncate font-mono text-[11px] text-slate-400 tabular-nums">
+                              {!row.connected
+                                ? 'Desconectado'
+                                : !roundInfo?.answered
+                                  ? 'Sin ubicación'
+                                  : roundInfo.insideTargetCountry && geo.currentPrompt?.kind === 'country'
+                                    ? 'Dentro del país'
+                                    : formatDistanceKm(roundInfo.distanceKm)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <p className={`font-mono text-sm font-bold tabular-nums ${isTopThree ? rankClass : 'text-slate-100'}`}>
+                            {row.score.toLocaleString('es-AR')} pts
                           </p>
-                          <p className="truncate text-xs text-slate-400">
-                            {!res.answered
-                              ? 'No ubicó marcador a tiempo'
-                              : res.insideTargetCountry && geo.currentPrompt?.kind === 'country'
-                                ? `Dentro de ${geo.currentPrompt.name}`
-                                : `${res.guessCountryName ?? 'Océano'} · ${formatCoordsShort(
-                                    res.guessLat,
-                                    res.guessLon,
-                                  )}`}
+                          <p
+                            className={`font-mono text-[11px] font-semibold tabular-nums ${
+                              row.lastRoundPoints > 0 ? 'text-emerald-300' : 'text-slate-500'
+                            }`}
+                          >
+                            +{row.lastRoundPoints.toLocaleString('es-AR')} ronda
                           </p>
                         </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <p className="font-mono text-base font-bold text-emerald-300 tabular-nums">
-                          +{res.pointsEarned.toLocaleString('es-AR')}
-                        </p>
-                        <p className="font-mono text-xs text-slate-400 tabular-nums">
-                          {!res.answered
-                            ? '0 pts'
-                            : res.insideTargetCountry && geo.currentPrompt?.kind === 'country'
-                              ? '¡Exacto! (0 km)'
-                              : formatDistanceKm(res.distanceKm)}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
+                      </motion.div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

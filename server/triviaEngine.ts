@@ -85,8 +85,8 @@ export class TriviaMatchEngine {
     this.timings = {
       introMs: options.timings?.introMs ?? 2400,
       readingMs: options.timings?.readingMs ?? 3000,
-      revealMs: options.timings?.revealMs ?? 5500,
-      leaderboardMs: options.timings?.leaderboardMs ?? 4800,
+      revealMs: options.timings?.revealMs ?? 4500,
+      leaderboardMs: options.timings?.leaderboardMs ?? 9000,
       earlyFinishDelayMs: options.timings?.earlyFinishDelayMs ?? 450,
     };
 

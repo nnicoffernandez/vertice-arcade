@@ -21,6 +21,7 @@ import {
   type MutableRefObject,
 } from 'react';
 import { PlayerAvatarBadge } from '../PlayerAvatarBadge.tsx';
+import { RoundLeaderboard } from '../RoundLeaderboard.tsx';
 import { DrawCanvas, type DrawCanvasClientEvent } from '../draw/DrawCanvas.tsx';
 import {
   DRAW_CATEGORIES,
@@ -640,7 +641,7 @@ export function DrawGameController({
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span>Posición actual</span>
                 <span className="font-mono text-amber-300 tabular-nums">
-                  Siguiente en {remainingSec}s
+                  Tabla en {remainingSec}s
                 </span>
               </div>
               {myStanding && (
@@ -655,15 +656,78 @@ export function DrawGameController({
                   onClick={onNextPhase}
                   className="mt-2 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-bold text-white cursor-pointer"
                 >
-                  <span>
-                    {draw.currentRoundIndex + 1 < draw.totalRounds
-                      ? 'Siguiente turno'
-                      : 'Ver podio final'}
-                  </span>
+                  <span>Ver clasificación</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               )}
             </div>
+          </section>
+        )}
+
+        {draw.phase === 'LEADERBOARD' && (
+          <section className="space-y-4">
+            <div className="rounded-2xl border border-violet-400/35 bg-[#121620] p-4 text-center">
+              <p className="font-mono text-xs font-semibold text-violet-300 tabular-nums">
+                Turno {draw.currentRoundIndex + 1} / {draw.totalRounds}
+                {draw.revealedWord ? ` · ${draw.revealedWord}` : ''}
+              </p>
+              <div className="mt-2 flex items-center justify-center gap-6">
+                <div>
+                  <p className="text-[11px] text-slate-400">Tu posición</p>
+                  <p className="font-display text-2xl font-bold text-slate-50 tabular-nums">
+                    {myStanding?.rank ?? 1}.º
+                  </p>
+                </div>
+                <div className="h-8 w-px bg-white/10" />
+                <div>
+                  <p className="text-[11px] text-slate-400">Ronda</p>
+                  <p
+                    className={`font-mono text-xl font-bold tabular-nums ${
+                      (myStanding?.lastRoundPoints ?? 0) > 0
+                        ? 'text-emerald-300'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    +{(myStanding?.lastRoundPoints ?? 0).toLocaleString('es-AR')}
+                  </p>
+                </div>
+                <div className="h-8 w-px bg-white/10" />
+                <div>
+                  <p className="text-[11px] text-slate-400">Total</p>
+                  <p className="font-mono text-xl font-bold text-amber-300 tabular-nums">
+                    {(myStanding?.score ?? 0).toLocaleString('es-AR')}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <RoundLeaderboard
+              compact
+              title="Clasificación acumulada"
+              subtitle={`Después del turno ${draw.currentRoundIndex + 1}`}
+              accent="violet"
+              remainingSec={remainingSec}
+              progressPct={progressPct}
+              nextLabel={
+                draw.currentRoundIndex + 1 < draw.totalRounds
+                  ? 'Siguiente turno'
+                  : 'Ver podio final'
+              }
+              highlightPlayerId={currentPlayer.id}
+              onNextPhase={currentPlayer.isHost ? onNextPhase : undefined}
+              entries={draw.standings.map((row) => ({
+                playerId: row.playerId,
+                nickname: row.nickname,
+                colorHex: row.colorHex,
+                emblem: row.emblem,
+                connected: row.connected,
+                rank: row.rank,
+                rankDelta: row.rankDelta,
+                roundPoints: row.lastRoundPoints,
+                totalScore: row.score,
+                metaText: `${row.wordsGuessed} adivinadas`,
+              }))}
+            />
           </section>
         )}
 

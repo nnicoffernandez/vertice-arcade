@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
+import { RoundLeaderboard } from '../components/RoundLeaderboard.tsx';
 import { soundFx } from '../services/soundFx.ts';
 import {
   TRIVIA_CATEGORIES,
@@ -564,88 +565,30 @@ export function TriviaTvView({
 
         {/* ================= FASE LEADERBOARD ================= */}
         {trivia.phase === 'LEADERBOARD' && (
-          <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="font-mono text-xs font-semibold text-amber-400 tabular-nums">
-                  Tras pregunta {trivia.currentQuestionIndex + 1} de {trivia.totalQuestions}
-                </p>
-                <h1 className="mt-1 font-display text-3xl font-bold text-slate-50">
-                  Tabla de posiciones
-                </h1>
-              </div>
-
-              <button
-                type="button"
-                onClick={onNextPhase}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-bold text-[#090B10] hover:bg-amber-300 cursor-pointer whitespace-nowrap"
-              >
-                <span>Siguiente pregunta</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-6 space-y-3">
-              {trivia.standings.map((row) => (
-                <div
-                  key={row.playerId}
-                  className={`flex items-center justify-between gap-4 rounded-2xl border px-5 py-4 ${
-                    row.rank === 1
-                      ? 'border-amber-400/50 bg-[#181E2B]'
-                      : 'border-white/10 bg-[#121620]'
-                  }`}
-                >
-                  <div className="flex items-center gap-4 min-w-0">
-                    <span className="w-8 font-mono text-xl font-bold text-amber-400 tabular-nums">
-                      #{row.rank}
-                    </span>
-                    <PlayerAvatarBadge
-                      nickname={row.nickname}
-                      colorHex={row.colorHex}
-                      emblem={row.emblem}
-                      size="md"
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate font-display text-lg font-bold text-slate-50">
-                        {row.nickname}
-                      </p>
-                      <div className="flex items-center gap-2 text-xs text-slate-400">
-                        {row.streak >= 2 && (
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
-                            <Flame className="h-3.5 w-3.5" />
-                            <span>Racha x{row.streak}</span>
-                          </span>
-                        )}
-                        {row.rankDelta > 0 && (
-                          <span className="inline-flex items-center gap-0.5 text-emerald-300">
-                            <ArrowUp className="h-3.5 w-3.5" />
-                            <span>+{row.rankDelta}</span>
-                          </span>
-                        )}
-                        {row.rankDelta < 0 && (
-                          <span className="inline-flex items-center gap-0.5 text-rose-300">
-                            <ArrowDown className="h-3.5 w-3.5" />
-                            <span>{row.rankDelta}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="text-right shrink-0">
-                    <p className="font-mono text-2xl font-bold text-slate-50 tabular-nums">
-                      {row.score.toLocaleString('es-AR')}
-                    </p>
-                    {row.lastRoundPoints > 0 && (
-                      <p className="font-mono text-xs font-semibold text-emerald-300 tabular-nums">
-                        +{row.lastRoundPoints} esta ronda
-                      </p>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <RoundLeaderboard
+            title="Clasificación acumulada"
+            subtitle={`Tras pregunta ${trivia.currentQuestionIndex + 1} de ${trivia.totalQuestions}`}
+            accent="amber"
+            remainingSec={remainingSec}
+            progressPct={progressPct}
+            nextLabel="Siguiente pregunta"
+            onNextPhase={onNextPhase}
+            entries={trivia.standings.map((row) => ({
+              playerId: row.playerId,
+              nickname: row.nickname,
+              colorHex: row.colorHex,
+              emblem: row.emblem,
+              connected: row.connected,
+              rank: row.rank,
+              rankDelta: row.rankDelta,
+              roundPoints: row.lastRoundPoints,
+              totalScore: row.score,
+              metaText:
+                row.streak >= 2
+                  ? `Racha x${row.streak} · ${row.correctCount} aciertos`
+                  : `${row.correctCount} ${row.correctCount === 1 ? 'acierto' : 'aciertos'}`,
+            }))}
+          />
         )}
 
         {/* ================= FASE PODIUM ================= */}

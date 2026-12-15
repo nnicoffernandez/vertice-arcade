@@ -87,33 +87,63 @@ export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: numb
   return 2 * EARTH_RADIUS_KM * Math.atan2(Math.sqrt(clamped), Math.sqrt(1 - clamped));
 }
 
-export function scoreCityGuess(distanceKm: number): number {
+const CITY_SCORE_KNOTS: readonly [number, number][] = [
+  [5, 5000],
+  [20, 4900],
+  [50, 4750],
+  [100, 4500],
+  [250, 4000],
+  [500, 3300],
+  [1000, 2500],
+  [2000, 1500],
+  [4000, 700],
+  [7000, 250],
+  [11500, 0],
+];
+
+const COUNTRY_BORDER_KNOTS: readonly [number, number][] = [
+  [0, 4950],
+  [25, 4850],
+  [100, 4600],
+  [250, 4200],
+  [500, 3550],
+  [1000, 2700],
+  [2000, 1700],
+  [4000, 800],
+  [7000, 300],
+  [11500, 0],
+];
+
+function interpolateScoreKnots(
+  distanceKm: number,
+  knots: readonly [number, number][],
+): number {
   if (!Number.isFinite(distanceKm) || distanceKm < 0) {
     return 0;
   }
-  if (distanceKm <= 15) {
-    return 5000;
+  if (distanceKm <= knots[0][0]) {
+    return knots[0][1];
   }
-  if (distanceKm >= 5500) {
-    return 0;
+  for (let i = 1; i < knots.length; i += 1) {
+    const [d0, s0] = knots[i - 1];
+    const [d1, s1] = knots[i];
+    if (distanceKm <= d1) {
+      const t = (distanceKm - d0) / Math.max(1e-6, d1 - d0);
+      return Math.max(0, Math.min(5000, Math.round(s0 + (s1 - s0) * t)));
+    }
   }
-  const effective = distanceKm - 15;
-  const raw = 5000 * Math.exp(-effective / 1050) - 22;
-  return Math.max(0, Math.min(5000, Math.round(raw)));
+  return knots[knots.length - 1][1];
+}
+
+export function scoreCityGuess(distanceKm: number): number {
+  return interpolateScoreKnots(distanceKm, CITY_SCORE_KNOTS);
 }
 
 export function scoreCountryGuess(inside: boolean, borderDistanceKm: number): number {
   if (inside) {
     return 5000;
   }
-  if (!Number.isFinite(borderDistanceKm) || borderDistanceKm < 0) {
-    return 0;
-  }
-  if (borderDistanceKm >= 5000) {
-    return 0;
-  }
-  const raw = 4750 * Math.exp(-borderDistanceKm / 920) - 20;
-  return Math.max(0, Math.min(4950, Math.round(raw)));
+  return interpolateScoreKnots(borderDistanceKm, COUNTRY_BORDER_KNOTS);
 }
 
 export function formatDistanceKm(distanceKm: number | null): string {

@@ -76,6 +76,7 @@ type RedoAction =
 export interface DrawTimingOptions {
   wordChoiceMs?: number;
   revealMs?: number;
+  leaderboardMs?: number;
   earlyFinishDelayMs?: number;
 }
 
@@ -169,7 +170,8 @@ export class DrawMatchEngine {
     this.onStrokeEndBroadcast = options.onStrokeEndBroadcast;
     this.timings = {
       wordChoiceMs: options.timings?.wordChoiceMs ?? 15_000,
-      revealMs: options.timings?.revealMs ?? 6_500,
+      revealMs: options.timings?.revealMs ?? 4_500,
+      leaderboardMs: options.timings?.leaderboardMs ?? 9_000,
       earlyFinishDelayMs: options.timings?.earlyFinishDelayMs ?? 600,
     };
 
@@ -549,6 +551,7 @@ export class DrawMatchEngine {
       return { ok: true };
     }
 
+    const startIndex = stroke.points.length;
     stroke.points.push(...added);
     this.canvasRevision += 1;
 
@@ -557,6 +560,7 @@ export class DrawMatchEngine {
       roundIndex: this.currentRoundIndex,
       revision: this.canvasRevision,
       strokeId: stroke.id,
+      startIndex,
       points: added,
     });
     return { ok: true };
@@ -694,6 +698,10 @@ export class DrawMatchEngine {
       this.advanceAfterReveal();
       return { ok: true };
     }
+    if (this.phase === 'LEADERBOARD') {
+      this.advanceAfterLeaderboard();
+      return { ok: true };
+    }
     return { ok: false, error: 'No hay fase siguiente para avanzar ahora.' };
   }
 
@@ -707,9 +715,10 @@ export class DrawMatchEngine {
       (p) => p.playerId !== this.drawerPlayerId && p.connected,
     ).length;
 
-    const revealWord = this.phase === 'REVEAL' && this.chosenWord ? this.chosenWord.word : null;
+    const showRevealedWord = this.phase === 'REVEAL' || this.phase === 'LEADERBOARD';
+    const revealWord = showRevealedWord && this.chosenWord ? this.chosenWord.word : null;
     const revealSynonyms =
-      this.phase === 'REVEAL' && this.chosenWord ? [...this.chosenWord.synonyms] : [];
+      showRevealedWord && this.chosenWord ? [...this.chosenWord.synonyms] : [];
 
     return {
       matchId: this.matchId,
@@ -872,7 +881,7 @@ export class DrawMatchEngine {
   }
 
   private enterRevealPhase(reason: DrawRoundSummary['endReason']): void {
-    if (this.phase === 'REVEAL' || this.phase === 'PODIUM') {
+    if (this.phase === 'REVEAL' || this.phase === 'LEADERBOARD' || this.phase === 'PODIUM') {
       return;
     }
     this.clearTimers();
@@ -935,6 +944,28 @@ export class DrawMatchEngine {
   }
 
   private advanceAfterReveal(): void {
+    this.clearTimers();
+    const connectedCount = Array.from(this.statsByPlayer.values()).filter((p) => p.connected).length;
+    if (this.currentRoundIndex + 1 < this.config.roundCount && connectedCount >= DRAW_MIN_PLAYERS) {
+      this.enterLeaderboardPhase();
+      return;
+    }
+    this.enterPodiumPhase();
+  }
+
+  private enterLeaderboardPhase(): void {
+    this.clearTimers();
+    this.phase = 'LEADERBOARD';
+    this.phaseStartedAt = Date.now();
+    this.phaseEndsAt = this.phaseStartedAt + this.timings.leaderboardMs;
+    this.emitState();
+
+    this.timer = setTimeout(() => {
+      this.advanceAfterLeaderboard();
+    }, this.timings.leaderboardMs);
+  }
+
+  private advanceAfterLeaderboard(): void {
     this.clearTimers();
     const connectedCount = Array.from(this.statsByPlayer.values()).filter((p) => p.connected).length;
     if (this.currentRoundIndex + 1 < this.config.roundCount && connectedCount >= DRAW_MIN_PLAYERS) {

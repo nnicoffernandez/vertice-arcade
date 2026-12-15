@@ -1,7 +1,5 @@
 import {
-  ArrowDown,
   ArrowRight,
-  ArrowUp,
   Award,
   Check,
   Clock,
@@ -18,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
+import { RoundLeaderboard } from '../components/RoundLeaderboard.tsx';
 import { DrawCanvas, type DrawCanvasClientEvent } from '../components/draw/DrawCanvas.tsx';
 import { soundFx } from '../services/soundFx.ts';
 import {
@@ -665,22 +664,30 @@ export function DrawTvView({
             </section>
 
             <aside className="space-y-4 lg:col-span-5">
-              <div className="rounded-2xl border border-white/10 bg-[#121620] p-5">
-                <div className="flex items-center justify-between">
+              <div className="rounded-2xl border border-white/10 bg-[#121620] p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="font-display text-lg font-bold text-slate-50">
                     Resultados del turno
                   </h2>
-                  <span className="font-mono text-xs text-amber-300 tabular-nums">
-                    Siguiente en {remainingSec}s
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 tabular-nums">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>Tabla en {remainingSec}s</span>
                   </span>
                 </div>
 
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full bg-violet-400 transition-none"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+
                 {draw.lastRoundSummary.guessers.length === 0 ? (
-                  <p className="mt-3 rounded-xl border border-white/10 bg-[#090B10] px-3.5 py-3 text-xs text-slate-400">
+                  <p className="rounded-xl border border-white/10 bg-[#090B10] px-3.5 py-3 text-xs text-slate-400">
                     Nadie adivinó en esta ronda. El dibujante suma 0 puntos.
                   </p>
                 ) : (
-                  <ul className="mt-3 space-y-2">
+                  <ul className="space-y-2">
                     {draw.lastRoundSummary.guessers.map((g) => (
                       <li
                         key={g.playerId}
@@ -690,6 +697,12 @@ export function DrawTvView({
                           <span className="font-mono text-xs font-bold text-emerald-300 tabular-nums">
                             #{g.order}
                           </span>
+                          <PlayerAvatarBadge
+                            nickname={g.nickname}
+                            colorHex={g.colorHex}
+                            emblem={g.emblem}
+                            size="sm"
+                          />
                           <span className="truncate text-sm font-semibold text-slate-100">
                             {g.nickname}
                           </span>
@@ -701,55 +714,49 @@ export function DrawTvView({
                     ))}
                   </ul>
                 )}
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-[#121620] p-5">
-                <h2 className="font-display text-base font-bold text-slate-100">
-                  Tabla general parcial
-                </h2>
-                <ul className="mt-3 space-y-2">
-                  {draw.standings.map((row) => (
-                    <li
-                      key={row.playerId}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#090B10] px-3.5 py-2"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-6 font-mono text-xs font-bold text-slate-400 tabular-nums">
-                          #{row.rank}
-                        </span>
-                        <PlayerAvatarBadge
-                          nickname={row.nickname}
-                          colorHex={row.colorHex}
-                          emblem={row.emblem}
-                          size="sm"
-                        />
-                        <span className="truncate text-sm font-semibold text-slate-100">
-                          {row.nickname}
-                        </span>
-                        {row.rankDelta > 0 && <ArrowUp className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
-                        {row.rankDelta < 0 && <ArrowDown className="h-3.5 w-3.5 text-rose-400 shrink-0" />}
-                      </div>
-                      <span className="font-mono text-sm font-bold text-amber-300 tabular-nums">
-                        {row.score}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
 
                 <button
                   type="button"
                   onClick={onNextPhase}
-                  className="mt-4 inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-bold text-white hover:bg-violet-400 cursor-pointer"
+                  className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-bold text-white hover:bg-violet-400 cursor-pointer"
                 >
-                  <span>
-                    {draw.currentRoundIndex + 1 < draw.totalRounds
-                      ? 'Siguiente turno ahora'
-                      : 'Ver podio final'}
-                  </span>
+                  <span>Ver clasificación ahora</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
             </aside>
+          </div>
+        )}
+
+        {draw.phase === 'LEADERBOARD' && (
+          <div className="flex flex-1 flex-col justify-center">
+            <RoundLeaderboard
+              title="Clasificación acumulada"
+              subtitle={`Después del turno ${draw.currentRoundIndex + 1} de ${draw.totalRounds}${
+                draw.revealedWord ? ` · Palabra: ${draw.revealedWord}` : ''
+              }`}
+              accent="violet"
+              remainingSec={remainingSec}
+              progressPct={progressPct}
+              nextLabel={
+                draw.currentRoundIndex + 1 < draw.totalRounds
+                  ? 'Siguiente turno'
+                  : 'Ver podio final'
+              }
+              onNextPhase={onNextPhase}
+              entries={draw.standings.map((row) => ({
+                playerId: row.playerId,
+                nickname: row.nickname,
+                colorHex: row.colorHex,
+                emblem: row.emblem,
+                connected: row.connected,
+                rank: row.rank,
+                rankDelta: row.rankDelta,
+                roundPoints: row.lastRoundPoints,
+                totalScore: row.score,
+                metaText: `${row.wordsGuessed} adivinadas · ${row.drawerSuccesses} como dibujante`,
+              }))}
+            />
           </div>
         )}
 

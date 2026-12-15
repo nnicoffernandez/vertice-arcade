@@ -102,7 +102,7 @@ export class GeoMatchEngine {
     this.onStateChanged = options.onStateChanged;
     this.timings = {
       introMs: options.timings?.introMs ?? 2200,
-      revealMs: options.timings?.revealMs ?? 11000,
+      revealMs: options.timings?.revealMs ?? 10000,
       leaderboardMs: options.timings?.leaderboardMs ?? 5200,
       earlyFinishDelayMs: options.timings?.earlyFinishDelayMs ?? 450,
     };
@@ -614,7 +614,8 @@ export class GeoMatchEngine {
       this.enterPodiumPhase();
       return;
     }
-    this.enterLeaderboardPhase();
+    this.currentRoundIndex += 1;
+    this.enterRoundIntroPhase();
   }
 
   private enterLeaderboardPhase(): void {

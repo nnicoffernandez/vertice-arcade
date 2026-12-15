@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { PlayerAvatarBadge } from '../PlayerAvatarBadge.tsx';
+import { RoundLeaderboard } from '../RoundLeaderboard.tsx';
 import { InteractiveWorldMap } from '../geo/InteractiveWorldMap.tsx';
 import {
   GEO_CATEGORIES,
@@ -516,7 +517,7 @@ export function GeoGameController({
         {geo.phase === 'REVEAL' && geo.currentPrompt && (
           <div className="flex flex-1 flex-col justify-center space-y-4">
             <div
-              className={`rounded-2xl border p-6 text-center ${
+              className={`rounded-2xl border p-5 text-center ${
                 myRoundResult && myRoundResult.pointsEarned >= 3000
                   ? 'border-emerald-400/50 bg-emerald-500/10'
                   : 'border-white/15 bg-[#121620]'
@@ -528,11 +529,11 @@ export function GeoGameController({
                   : geo.currentPrompt.name}
               </p>
 
-              <p className="mt-3 font-mono text-4xl font-bold text-slate-50 tabular-nums">
+              <p className="mt-2 font-mono text-3xl font-bold text-slate-50 tabular-nums">
                 +{(myRoundResult?.pointsEarned ?? 0).toLocaleString('es-AR')} pts
               </p>
 
-              <p className="mt-2 text-sm text-slate-300">
+              <p className="mt-1.5 text-sm text-slate-300">
                 {!myRoundResult?.answered
                   ? 'No ubicaste marcador a tiempo en esta ronda'
                   : myRoundResult.insideTargetCountry && geo.currentPrompt.kind === 'country'
@@ -545,26 +546,40 @@ export function GeoGameController({
                   Tu marcador cayó en: {myRoundResult.guessCountryName}
                 </p>
               )}
-
-              {myStanding && (
-                <p className="mt-4 font-mono text-xs text-slate-400 tabular-nums">
-                  Puesto actual #{myStanding.rank} · Total {myStanding.score.toLocaleString('es-AR')} pts
-                </p>
-              )}
             </div>
 
-            {currentPlayer.isHost && (
-              <button
-                type="button"
-                onClick={onNextPhase}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-3 text-sm font-bold text-[#090B10] cursor-pointer"
-              >
-                <span>
-                  {geo.currentRoundIndex >= geo.totalRounds - 1 ? 'Ver podio final' : 'Siguiente'}
-                </span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            )}
+            <RoundLeaderboard
+              compact
+              title="Clasificación acumulada"
+              subtitle={`Ronda ${geo.currentRoundIndex + 1} de ${geo.totalRounds}`}
+              accent="emerald"
+              remainingSec={remainingSec}
+              progressPct={progressPct}
+              nextLabel={
+                geo.currentRoundIndex >= geo.totalRounds - 1
+                  ? 'Ver podio final'
+                  : 'Siguiente ronda'
+              }
+              highlightPlayerId={currentPlayer.id}
+              onNextPhase={currentPlayer.isHost ? onNextPhase : undefined}
+              entries={geo.standings.map((row) => ({
+                playerId: row.playerId,
+                nickname: row.nickname,
+                colorHex: row.colorHex,
+                emblem: row.emblem,
+                connected: row.connected,
+                rank: row.rank,
+                rankDelta: row.rankDelta,
+                roundPoints: row.lastRoundPoints,
+                totalScore: row.score,
+                metaText:
+                  row.lastInsideCountry && geo.currentPrompt?.kind === 'country'
+                    ? 'Dentro del país'
+                    : row.lastDistanceKm !== null
+                      ? formatDistanceKm(row.lastDistanceKm)
+                      : 'Sin pin',
+              }))}
+            />
           </div>
         )}
 

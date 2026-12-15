@@ -126,6 +126,8 @@ export function DrawCanvas({
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesMapRef = useRef<Map<string, DrawStroke>>(new Map());
   const strokeOrderRef = useRef<string[]>([]);
+  const ownedStrokeIdsRef = useRef<Set<string>>(new Set());
+  const lastSentCountRef = useRef<Map<string, number>>(new Map());
   const activePointerIdRef = useRef<number | null>(null);
   const activeStrokeIdRef = useRef<string | null>(null);
   const pendingPointsRef = useRef<DrawPoint[]>([]);
@@ -228,6 +230,9 @@ export function DrawCanvas({
       }
       strokesMapRef.current = nextMap;
       strokeOrderRef.current = nextOrder;
+      activePointerIdRef.current = null;
+      activeStrokeIdRef.current = null;
+      pendingPointsRef.current = [];
       rebuildCommittedLayer();
     },
     [matchId, rebuildCommittedLayer, roundIndex],
@@ -244,6 +249,8 @@ export function DrawCanvas({
 
     strokesMapRef.current.clear();
     strokeOrderRef.current = [];
+    ownedStrokeIdsRef.current.clear();
+    lastSentCountRef.current.clear();
     activePointerIdRef.current = null;
     activeStrokeIdRef.current = null;
     pendingPointsRef.current = [];
@@ -271,6 +278,9 @@ export function DrawCanvas({
 
       if (evt.type === 'START') {
         const incoming = evt.payload.stroke;
+        if (mode === 'drawer' && ownedStrokeIdsRef.current.has(incoming.id)) {
+          return;
+        }
         if (!strokesMapRef.current.has(incoming.id)) {
           strokesMapRef.current.set(incoming.id, {
             ...incoming,
@@ -284,15 +294,33 @@ export function DrawCanvas({
       }
 
       if (evt.type === 'APPEND') {
+        if (mode === 'drawer' && ownedStrokeIdsRef.current.has(evt.payload.strokeId)) {
+          return;
+        }
         const target = strokesMapRef.current.get(evt.payload.strokeId);
         if (!target) {
           return;
         }
-        // Si es nuestro propio trazo local ya pintado, evitar duplicar puntos exactos al final
-        for (const pt of evt.payload.points) {
-          const last = target.points[target.points.length - 1];
-          if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
-            target.points.push([pt[0], pt[1]]);
+        // Fusión determinista usando startIndex del servidor para no re-inyectar puntos previos al final
+        const startIdx =
+          typeof evt.payload.startIndex === 'number'
+            ? evt.payload.startIndex
+            : target.points.length;
+        if (startIdx <= target.points.length) {
+          const overlap = target.points.length - startIdx;
+          for (let i = overlap; i < evt.payload.points.length; i += 1) {
+            const pt = evt.payload.points[i];
+            const last = target.points[target.points.length - 1];
+            if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
+              target.points.push([pt[0], pt[1]]);
+            }
+          }
+        } else {
+          for (const pt of evt.payload.points) {
+            const last = target.points[target.points.length - 1];
+            if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
+              target.points.push([pt[0], pt[1]]);
+            }
           }
         }
         scheduleRender();
@@ -300,6 +328,9 @@ export function DrawCanvas({
       }
 
       if (evt.type === 'END') {
+        if (mode === 'drawer' && ownedStrokeIdsRef.current.has(evt.payload.strokeId)) {
+          return;
+        }
         const target = strokesMapRef.current.get(evt.payload.strokeId);
         if (target && !target.completed) {
           target.completed = true;
@@ -318,6 +349,7 @@ export function DrawCanvas({
     applySyncPayload,
     canvasListenersRef,
     matchId,
+    mode,
     roundIndex,
     scheduleRender,
     stampCompletedStroke,
@@ -359,13 +391,54 @@ export function DrawCanvas({
       return;
     }
     const batch = pendingPointsRef.current.splice(0, pendingPointsRef.current.length);
+    const startIndex = lastSentCountRef.current.get(strokeId) ?? 1;
+    lastSentCountRef.current.set(strokeId, startIndex + batch.length);
     onStrokeAppend?.({
       matchId,
       roundIndex,
       strokeId,
+      startIndex,
       points: batch,
     });
   }, [matchId, onStrokeAppend, roundIndex]);
+
+  const finalizeCurrentStroke = useCallback(() => {
+    const strokeId = activeStrokeIdRef.current;
+    flushPendingPoints();
+
+    if (strokeId) {
+      const stroke = strokesMapRef.current.get(strokeId);
+      if (stroke && !stroke.completed) {
+        stroke.completed = true;
+        stampCompletedStroke(stroke);
+        scheduleRender();
+      }
+      onStrokeEnd?.({
+        matchId,
+        roundIndex,
+        strokeId,
+      });
+    }
+
+    activePointerIdRef.current = null;
+    activeStrokeIdRef.current = null;
+  }, [flushPendingPoints, matchId, onStrokeEnd, roundIndex, scheduleRender, stampCompletedStroke]);
+
+  useEffect(() => {
+    const handleWindowBlur = () => {
+      if (activePointerIdRef.current !== null) {
+        finalizeCurrentStroke();
+      }
+    };
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+      if (flushTimerRef.current) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+    };
+  }, [finalizeCurrentStroke]);
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (mode !== 'drawer' || disabled) {
@@ -374,6 +447,7 @@ export function DrawCanvas({
     if (e.button !== 0 && e.pointerType === 'mouse') {
       return;
     }
+    // Bloqueo estricto de un único dedo/puntero activo a la vez
     if (activePointerIdRef.current !== null) {
       return;
     }
@@ -384,12 +458,18 @@ export function DrawCanvas({
     }
 
     setConfirmingClear(false);
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Continuar aunque el navegador no admita captura explícita
+    }
     activePointerIdRef.current = e.pointerId;
     localStrokeSeqRef.current += 1;
     const strokeId = `s-${roundIndex}-${localStrokeSeqRef.current}-${Math.random().toString(36).slice(2, 6)}`;
     activeStrokeIdRef.current = strokeId;
     pendingPointsRef.current = [];
+    ownedStrokeIdsRef.current.add(strokeId);
+    lastSentCountRef.current.set(strokeId, 1);
 
     const color = activeTool === 'eraser' ? DRAW_BOARD_BG : selectedColor;
     const stroke: DrawStroke = {
@@ -424,6 +504,10 @@ export function DrawCanvas({
     if (activePointerIdRef.current !== e.pointerId || !activeStrokeIdRef.current) {
       return;
     }
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      finalizeCurrentStroke();
+      return;
+    }
 
     const stroke = strokesMapRef.current.get(activeStrokeIdRef.current);
     if (!stroke) {
@@ -439,6 +523,12 @@ export function DrawCanvas({
 
     let appendedLocally = false;
     for (const sample of samples) {
+      if (
+        typeof sample.pointerId === 'number' &&
+        sample.pointerId !== activePointerIdRef.current
+      ) {
+        continue;
+      }
       const pt = toLogicalPoint(sample.clientX, sample.clientY);
       if (!pt) {
         continue;
@@ -447,7 +537,7 @@ export function DrawCanvas({
       if (last) {
         const dx = pt[0] - last[0];
         const dy = pt[1] - last[1];
-        if (dx * dx + dy * dy < 4) {
+        if (dx * dx + dy * dy < 2.25) {
           continue;
         }
       }
@@ -461,7 +551,7 @@ export function DrawCanvas({
       if (pendingPointsRef.current.length >= 6) {
         flushPendingPoints();
       } else if (!flushTimerRef.current) {
-        flushTimerRef.current = setTimeout(flushPendingPoints, 28);
+        flushTimerRef.current = setTimeout(flushPendingPoints, 24);
       }
     }
   };
@@ -470,25 +560,7 @@ export function DrawCanvas({
     if (activePointerIdRef.current !== e.pointerId) {
       return;
     }
-    const strokeId = activeStrokeIdRef.current;
-    flushPendingPoints();
-
-    if (strokeId) {
-      const stroke = strokesMapRef.current.get(strokeId);
-      if (stroke && !stroke.completed) {
-        stroke.completed = true;
-        stampCompletedStroke(stroke);
-        scheduleRender();
-      }
-      onStrokeEnd?.({
-        matchId,
-        roundIndex,
-        strokeId,
-      });
-    }
-
-    activePointerIdRef.current = null;
-    activeStrokeIdRef.current = null;
+    finalizeCurrentStroke();
     try {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -500,15 +572,17 @@ export function DrawCanvas({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="relative w-full overflow-hidden rounded-2xl border-2 border-white/15 bg-white shadow-xl">
+      <div className="relative w-full overflow-hidden rounded-2xl border-2 border-white/15 bg-white shadow-xl touch-none select-none [-webkit-touch-callout:none] [-webkit-user-select:none]">
         <canvas
           ref={displayCanvasRef}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishActiveStroke}
           onPointerCancel={finishActiveStroke}
-          className={`block aspect-[4/3] w-full bg-white ${
-            mode === 'drawer' && !disabled ? 'touch-none cursor-crosshair select-none' : 'pointer-events-none'
+          onLostPointerCapture={finishActiveStroke}
+          onContextMenu={(e) => e.preventDefault()}
+          className={`block aspect-[4/3] w-full bg-white touch-none select-none [-webkit-touch-callout:none] [-webkit-user-select:none] ${
+            mode === 'drawer' && !disabled ? 'cursor-crosshair' : 'pointer-events-none'
           }`}
         />
       </div>

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatDistanceKm } from '../../shared/geo/catalog.ts';
 import type { GeoPlayerAnswerReveal, GeoPromptKind } from '../../shared/geo/types.ts';
 import {
+  getWorldBorderLines,
   getWorldMapFeatures,
   latToNormY,
   lonToNormX,
@@ -100,11 +101,13 @@ export function InteractiveWorldMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const features = useMemo(() => getWorldMapFeatures(), []);
+  const borderLines = useMemo(() => getWorldBorderLines(), []);
 
   const cameraRef = useRef<CameraState>({ ...DEFAULT_CAMERA });
   const targetCameraRef = useRef<CameraState | null>(null);
   const pointersRef = useRef<Map<number, PointerTrack>>(new Map());
   const pinchDistRef = useRef<number | null>(null);
+  const pinchSessionActiveRef = useRef(false);
   const [zoomLevelDisplay, setZoomLevelDisplay] = useState(1);
   const [canvasSize, setCanvasSize] = useState({ width: 800, height: 480 });
 
@@ -359,12 +362,13 @@ export function InteractiveWorldMap({
       const viewMaxY = cam.centerY + halfH / worldScale + 0.02;
 
       const wrapOffsets = [-1, 0, 1];
-      const minStepSq = cam.zoom < 4 ? 0.55 : cam.zoom < 18 ? 0.25 : 0;
+      const minStepSq = cam.zoom < 4 ? 0.5 : cam.zoom < 18 ? 0.2 : 0;
 
-      // 1. Dibujar países y fronteras políticas reales
+      // 1. Pasada de relleno de países (preservando microestados e islas pequeñas sin diezmado)
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
-      ctx.lineWidth = cam.zoom > 8 ? 1.25 : 0.95;
+      let targetCountryFeature: (typeof features)[number] | null = null;
+      let targetHighlightAlpha = 0;
 
       for (const country of features) {
         const isTargetCountry =
@@ -373,6 +377,15 @@ export function InteractiveWorldMap({
           targetIsoId &&
           country.isoNumericId === targetIsoId &&
           targetRevealT > 0.02;
+
+        if (isTargetCountry) {
+          targetCountryFeature = country;
+          targetHighlightAlpha = targetRevealT;
+        }
+
+        const fillColor = country.isAntarctica
+          ? ANTARCTICA_FILL
+          : POLITICAL_PALETTE[country.colorIndex];
 
         for (const shift of wrapOffsets) {
           const cMinX = country.bbox.minX + shift;
@@ -386,22 +399,9 @@ export function InteractiveWorldMap({
             continue;
           }
 
-          ctx.fillStyle = country.isAntarctica
-            ? ANTARCTICA_FILL
-            : isTargetCountry
-              ? `rgba(16, 185, 129, ${(0.28 + 0.34 * targetRevealT).toFixed(3)})`
-              : POLITICAL_PALETTE[country.colorIndex];
-
-          ctx.strokeStyle = isTargetCountry
-            ? '#34D399'
-            : cam.zoom > 6
-              ? BORDER_STROKE_HIGH
-              : BORDER_STROKE_LOW;
-          if (isTargetCountry) {
-            ctx.lineWidth = 2.4;
-          } else {
-            ctx.lineWidth = cam.zoom > 8 ? 1.25 : 0.95;
-          }
+          ctx.fillStyle = fillColor;
+          ctx.strokeStyle = fillColor;
+          ctx.lineWidth = 0.6;
 
           for (const poly of country.polygons) {
             if (
@@ -415,6 +415,7 @@ export function InteractiveWorldMap({
 
             ctx.beginPath();
             for (const ring of poly.rings) {
+              const preserveAllVertices = ring.length <= 160 || minStepSq === 0;
               const firstX = (ring[0] + shift - cam.centerX) * worldScale + halfW;
               const firstY = (ring[1] - cam.centerY) * worldScale + halfH;
               ctx.moveTo(firstX, firstY);
@@ -424,7 +425,7 @@ export function InteractiveWorldMap({
               for (let i = 2; i < ring.length; i += 2) {
                 const sx = (ring[i] + shift - cam.centerX) * worldScale + halfW;
                 const sy = (ring[i + 1] - cam.centerY) * worldScale + halfH;
-                if (minStepSq > 0) {
+                if (!preserveAllVertices) {
                   const dx = sx - lastDrawnX;
                   const dy = sy - lastDrawnY;
                   if (dx * dx + dy * dy < minStepSq && i < ring.length - 2) {
@@ -434,6 +435,83 @@ export function InteractiveWorldMap({
                 ctx.lineTo(sx, sy);
                 lastDrawnX = sx;
                 lastDrawnY = sy;
+              }
+              ctx.closePath();
+            }
+            ctx.fill('evenodd');
+            // Sello subpíxel del mismo color para evitar filtración del océano entre países limítrofes
+            ctx.stroke();
+          }
+        }
+      }
+
+      // 1b. Pasada única de fronteras políticas (topojson.mesh) — evita líneas dobles o desplazadas
+      ctx.strokeStyle = cam.zoom > 6 ? BORDER_STROKE_HIGH : BORDER_STROKE_LOW;
+      ctx.lineWidth = cam.zoom > 8 ? 1.2 : 0.9;
+      ctx.beginPath();
+      for (const border of borderLines) {
+        for (const shift of wrapOffsets) {
+          if (
+            border.maxX + shift < viewMinX ||
+            border.minX + shift > viewMaxX ||
+            border.maxY < viewMinY ||
+            border.minY > viewMaxY
+          ) {
+            continue;
+          }
+
+          const pts = border.points;
+          const preserveAllVertices = pts.length <= 140 || minStepSq === 0;
+          const startX = (pts[0] + shift - cam.centerX) * worldScale + halfW;
+          const startY = (pts[1] - cam.centerY) * worldScale + halfH;
+          ctx.moveTo(startX, startY);
+          let lastDrawnX = startX;
+          let lastDrawnY = startY;
+
+          for (let i = 2; i < pts.length; i += 2) {
+            const sx = (pts[i] + shift - cam.centerX) * worldScale + halfW;
+            const sy = (pts[i + 1] - cam.centerY) * worldScale + halfH;
+            if (!preserveAllVertices) {
+              const dx = sx - lastDrawnX;
+              const dy = sy - lastDrawnY;
+              if (dx * dx + dy * dy < minStepSq && i < pts.length - 2) {
+                continue;
+              }
+            }
+            ctx.lineTo(sx, sy);
+            lastDrawnX = sx;
+            lastDrawnY = sy;
+          }
+        }
+      }
+      ctx.stroke();
+
+      // 1c. Resaltar país objetivo en revelación TV encima de las fronteras
+      if (targetCountryFeature) {
+        for (const shift of wrapOffsets) {
+          if (
+            targetCountryFeature.bbox.maxX + shift < viewMinX ||
+            targetCountryFeature.bbox.minX + shift > viewMaxX ||
+            targetCountryFeature.bbox.maxY < viewMinY ||
+            targetCountryFeature.bbox.minY > viewMaxY
+          ) {
+            continue;
+          }
+
+          ctx.fillStyle = `rgba(16, 185, 129, ${(0.32 + 0.32 * targetHighlightAlpha).toFixed(3)})`;
+          ctx.strokeStyle = '#34D399';
+          ctx.lineWidth = 2.4;
+
+          for (const poly of targetCountryFeature.polygons) {
+            ctx.beginPath();
+            for (const ring of poly.rings) {
+              const firstX = (ring[0] + shift - cam.centerX) * worldScale + halfW;
+              const firstY = (ring[1] - cam.centerY) * worldScale + halfH;
+              ctx.moveTo(firstX, firstY);
+              for (let i = 2; i < ring.length; i += 2) {
+                const sx = (ring[i] + shift - cam.centerX) * worldScale + halfW;
+                const sy = (ring[i + 1] - cam.centerY) * worldScale + halfH;
+                ctx.lineTo(sx, sy);
               }
               ctx.closePath();
             }
@@ -614,6 +692,7 @@ export function InteractiveWorldMap({
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
   }, [
+    borderLines,
     canvasSize,
     features,
     getWorldBaseWidth,
@@ -644,6 +723,7 @@ export function InteractiveWorldMap({
     });
 
     if (pointersRef.current.size === 2) {
+      pinchSessionActiveRef.current = true;
       const pts = Array.from(pointersRef.current.values());
       pinchDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
     }
@@ -670,7 +750,7 @@ export function InteractiveWorldMap({
       movedPx: nextMoved,
     });
 
-    if (pointersRef.current.size === 1) {
+    if (pointersRef.current.size === 1 && !pinchSessionActiveRef.current) {
       const cam = cameraRef.current;
       const worldScale = baseW * cam.zoom;
       const nextCam = clampCamera({
@@ -681,6 +761,7 @@ export function InteractiveWorldMap({
       cameraRef.current = nextCam;
       targetCameraRef.current = null;
     } else if (pointersRef.current.size >= 2) {
+      pinchSessionActiveRef.current = true;
       const pts = Array.from(pointersRef.current.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const midClientX = (pts[0].x + pts[1].x) / 2;
@@ -699,6 +780,7 @@ export function InteractiveWorldMap({
     const tracked = pointersRef.current.get(e.pointerId);
     const wasSingleTap =
       tracked &&
+      !pinchSessionActiveRef.current &&
       pointersRef.current.size === 1 &&
       tracked.movedPx <= 9 &&
       e.type === 'pointerup' &&
@@ -707,6 +789,9 @@ export function InteractiveWorldMap({
     pointersRef.current.delete(e.pointerId);
     if (pointersRef.current.size < 2) {
       pinchDistRef.current = null;
+    }
+    if (pointersRef.current.size === 0) {
+      pinchSessionActiveRef.current = false;
     }
 
     if (wasSingleTap && onSelectLocation) {
@@ -747,6 +832,7 @@ export function InteractiveWorldMap({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
         onPointerCancel={handlePointerUpOrCancel}
+        onLostPointerCapture={handlePointerUpOrCancel}
         onWheel={handleWheel}
         className={`block h-full w-full ${
           mode === 'controller' ? 'touch-none cursor-crosshair' : 'pointer-events-none'
