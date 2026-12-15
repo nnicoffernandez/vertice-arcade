@@ -199,7 +199,7 @@ export function KartsGameController({
                   colorId={mySetup.kartColorId}
                   width={136}
                   height={84}
-                  scale={1.55}
+                  scale={1.36}
                   animate
                 />
               </div>
@@ -457,7 +457,7 @@ export function KartsGameController({
                 colorId={mine.kartColorId}
                 width={126}
                 height={78}
-                scale={1.45}
+                scale={1.28}
                 mood={mine.rank <= 3 ? 'win' : mine.rank >= 6 ? 'sad' : 'normal'}
                 animate
               />

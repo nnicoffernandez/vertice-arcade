@@ -188,7 +188,7 @@ export class KartMatchEngine {
     this.timings = {
       trackIntroMs: options.timings?.trackIntroMs ?? 2500,
       countdownMs: options.timings?.countdownMs ?? 3400,
-      finishGraceMs: options.timings?.finishGraceMs ?? 35_000,
+      finishGraceMs: options.timings?.finishGraceMs ?? 45_000,
       soloFinishDelayMs: options.timings?.soloFinishDelayMs ?? 1100,
     };
 
@@ -514,9 +514,9 @@ export class KartMatchEngine {
     participants.forEach((setup, slotIndex) => {
       const row = Math.floor(slotIndex / 2);
       const col = slotIndex % 2;
-      // Colocar detrás de la meta (progress 0.985 hacia atrás) en grilla escalonada 2x4
-      const spawnProgress = (0.986 - row * 0.011 + 1) % 1;
-      const lateralOffset = col === 0 ? -36 : 36;
+      // Colocar detrás de la meta (progress 0.990 hacia atrás) en grilla escalonada 2x4 sobre la pista ancha
+      const spawnProgress = (0.99 - row * 0.0068 + 1) % 1;
+      const lateralOffset = col === 0 ? -68 : 68;
       const sp = getSampleAtProgress(track.samples, spawnProgress);
       const x = sp.x + sp.nx * lateralOffset;
       const y = sp.y + sp.ny * lateralOffset;
@@ -835,10 +835,10 @@ export class KartMatchEngine {
     kart.x += kart.vx * dt;
     kart.y += kart.vy * dt;
 
-    // Límites y muros laterales del circuito (evita quedar atrapado fuera de pista)
+    // Límites y muros laterales del circuito (deslizamiento limpio sin quedar trabado)
     const afterSurface = this.resolveTrackSurface(track, kart.x, kart.y);
     const maxCorridor =
-      afterSurface.sample.halfWidth + afterSurface.sample.shoulderWidth - vehicle.physics.hitboxRadius * 0.5;
+      afterSurface.sample.halfWidth + afterSurface.sample.shoulderWidth - vehicle.physics.hitboxRadius * 0.45;
     if (afterSurface.dist > maxCorridor) {
       const dx = kart.x - afterSurface.sample.x;
       const dy = kart.y - afterSurface.sample.y;
@@ -851,12 +851,30 @@ export class KartMatchEngine {
 
       const vn = kart.vx * nx + kart.vy * ny;
       if (vn > 0) {
-        kart.vx -= (1 + 0.36) * vn * nx;
-        kart.vy -= (1 + 0.36) * vn * ny;
-        kart.vx *= 0.88;
-        kart.vy *= 0.88;
-        if (vn > 150) {
-          kart.bumpMs = Math.max(kart.bumpMs, Math.round(280 / phys.recoveryRate));
+        const restitution = vn > 180 ? 0.25 : 0.05;
+        kart.vx -= (1 + restitution) * vn * nx;
+        kart.vy -= (1 + restitution) * vn * ny;
+        const wallDrag = vn > 140 ? 0.965 : 0.994;
+        kart.vx *= wallDrag;
+        kart.vy *= wallDrag;
+
+        // Alinear suavemente el frente del kart hacia la tangente del muro para deslizar sin atascarse
+        const kfx = Math.cos(kart.angle);
+        const kfy = Math.sin(kart.angle);
+        if (forwardSpeed > 40 && kfx * nx + kfy * ny > 0.05) {
+          let txWall = -ny;
+          let tyWall = nx;
+          if (kfx * txWall + kfy * tyWall < 0) {
+            txWall = -txWall;
+            tyWall = -tyWall;
+          }
+          const tangentAngle = Math.atan2(tyWall, txWall);
+          const diff = normalizeAngle(tangentAngle - kart.angle);
+          kart.angle = normalizeAngle(kart.angle + diff * Math.min(0.24, 3.5 * dt));
+        }
+
+        if (vn > 240) {
+          kart.bumpMs = Math.max(kart.bumpMs, Math.round(240 / phys.recoveryRate));
         }
       }
     }
@@ -997,7 +1015,7 @@ export class KartMatchEngine {
       // Cajas de objetos
       for (const box of this.itemBoxes) {
         if (box.respawnAt !== 0) continue;
-        if (Math.hypot(kart.x - box.x, kart.y - box.y) < phys.hitboxRadius + 24) {
+        if (Math.hypot(kart.x - box.x, kart.y - box.y) < phys.hitboxRadius + 28) {
           box.respawnAt = now + 4500;
           if (!kart.heldItem && !kart.finished) {
             const rolled = rollWeightedKartItem(kart.rank, karts.length);
@@ -1223,7 +1241,7 @@ export class KartMatchEngine {
       if (kart.finished) continue;
 
       const cp = track.checkpoints[kart.nextCheckpointIndex];
-      const gateHalfWidth = cp.halfWidth + 78;
+      const gateHalfWidth = cp.halfWidth + 92;
 
       const crossedSegment = this.segmentCrossesCheckpoint(
         kart.prevX,

@@ -206,7 +206,7 @@ export function KartsTvView({
       // Telemetría de audio motor / derrape + eventos
       if (frame.phase === 'RACING' && frame.karts.length > 0) {
         const avgRatio =
-          frame.karts.reduce((acc, k) => acc + Math.min(1.25, k.speed / 520), 0) /
+          frame.karts.reduce((acc, k) => acc + Math.min(1.25, k.speed / 560), 0) /
           frame.karts.length;
         const anyDrifting = frame.karts.some((k) => k.drifting);
         const anyBoosting = frame.karts.some((k) => k.boostMs > 0);
@@ -413,7 +413,7 @@ export function KartsTvView({
                         colorId={setup.kartColorId}
                         width={142}
                         height={88}
-                        scale={1.55}
+                        scale={1.4}
                         animate={setup.connected}
                       />
                     </div>
@@ -774,7 +774,7 @@ export function KartsTvView({
                       colorId={row.kartColorId}
                       width={150}
                       height={92}
-                      scale={1.65}
+                      scale={1.48}
                       mood="win"
                       animate
                     />

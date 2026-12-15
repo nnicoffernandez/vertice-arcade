@@ -69,6 +69,13 @@ function hexToNum(hex: string): number {
   return Number.parseInt(hex.replace('#', ''), 16);
 }
 
+interface OffscreenIndicatorNode {
+  container: Phaser.GameObjects.Container;
+  bg: Phaser.GameObjects.Arc;
+  arrow: Phaser.GameObjects.Triangle;
+  rankText: Phaser.GameObjects.Text;
+}
+
 export class VerticeKartsScene extends Phaser.Scene {
   private trackDef: KartTrackDefinition;
   private cameraMode: CameraFocusMode = 'AUTO_PACK';
@@ -80,6 +87,7 @@ export class VerticeKartsScene extends Phaser.Scene {
 
   private readonly kartNodes = new Map<string, KartVisualNode>();
   private readonly boxNodes = new Map<string, Phaser.GameObjects.Container>();
+  private readonly offscreenNodes = new Map<string, OffscreenIndicatorNode>();
   private readonly hazardGraphics: Phaser.GameObjects.Graphics | null = null;
   private skidGraphics!: Phaser.GameObjects.Graphics;
   private fxGraphics!: Phaser.GameObjects.Graphics;
@@ -91,9 +99,9 @@ export class VerticeKartsScene extends Phaser.Scene {
   private readonly particles: FxParticle[] = [];
   private readonly prevKartPositions = new Map<string, { x: number; y: number }>();
 
-  private camX = 1600;
-  private camY = 1100;
-  private camZoom = 0.65;
+  private camX = 2900;
+  private camY = 1900;
+  private camZoom = 0.78;
   private trackTextureKey = '';
 
   constructor(initialTrackId: KartTrackId = 'costa-verde') {
@@ -230,13 +238,13 @@ export class VerticeKartsScene extends Phaser.Scene {
 
       const zScale = 1 + node.interpZ * 0.0055;
       node.container.setPosition(node.interpX, node.interpY - node.interpZ * 0.85);
-      node.shadow.setPosition(4, 6 + node.interpZ * 0.85);
+      node.shadow.setPosition(5, 7 + node.interpZ * 0.85);
       node.shadow.setScale(Math.max(0.62, 1 - node.interpZ * 0.004));
 
       const spinOffset = kart.spinMs > 0 ? (kart.spinMs / 1000) * Math.PI * 4.5 : 0;
       const driftTilt = kart.drifting ? kart.driftDir * 0.14 : 0;
       node.sprite.setRotation(node.interpAngle + spinOffset + driftTilt);
-      node.sprite.setScale(zScale);
+      node.sprite.setScale(zScale * 0.94);
       node.container.setAlpha(kart.connected ? 1 : 0.45);
 
       node.shieldRing.setVisible(kart.shieldMs > 0);
@@ -318,10 +326,12 @@ export class VerticeKartsScene extends Phaser.Scene {
     this.stepAndDrawParticles(dt);
     this.drawSpeedLines(anyLeaderBoosting, time);
     this.updateDynamicCamera(frame, dt);
+    this.updateOffscreenIndicators(frame);
   }
 
   private bakeTrackLayer(track: KartTrackDefinition): void {
-    const scale = 0.75; // 2400 x 1650 canvas -> nítido y ligero en GPU
+    // Limitar textura baked bajo 3500px para máxima compatibilidad WebGL (Smart TVs y móviles)
+    const scale = Math.min(0.6, 3500 / Math.max(track.worldWidth, track.worldHeight));
     const cw = Math.round(track.worldWidth * scale);
     const ch = Math.round(track.worldHeight * scale);
 
@@ -343,25 +353,25 @@ export class VerticeKartsScene extends Phaser.Scene {
     ctx.fillStyle = track.palette.offRoadPatternHex;
     if (track.id === 'ciudad-neon') {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
-      ctx.lineWidth = 2;
-      for (let gx = 0; gx < track.worldWidth; gx += 120) {
+      ctx.lineWidth = 2.5;
+      for (let gx = 0; gx < track.worldWidth; gx += 160) {
         ctx.beginPath();
         ctx.moveTo(gx, 0);
         ctx.lineTo(gx, track.worldHeight);
         ctx.stroke();
       }
-      for (let gy = 0; gy < track.worldHeight; gy += 120) {
+      for (let gy = 0; gy < track.worldHeight; gy += 160) {
         ctx.beginPath();
         ctx.moveTo(0, gy);
         ctx.lineTo(track.worldWidth, gy);
         ctx.stroke();
       }
     } else {
-      for (let i = 0; i < 42; i += 1) {
-        const px = ((i * 733) % (track.worldWidth - 200)) + 100;
-        const py = ((i * 499) % (track.worldHeight - 200)) + 100;
+      for (let i = 0; i < 75; i += 1) {
+        const px = ((i * 733) % (track.worldWidth - 240)) + 120;
+        const py = ((i * 499) % (track.worldHeight - 240)) + 120;
         ctx.beginPath();
-        ctx.ellipse(px, py, 90 + (i % 4) * 35, 55 + (i % 3) * 28, (i % 5) * 0.4, 0, Math.PI * 2);
+        ctx.ellipse(px, py, 130 + (i % 4) * 48, 80 + (i % 3) * 38, (i % 5) * 0.4, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -412,7 +422,7 @@ export class VerticeKartsScene extends Phaser.Scene {
     ctx.translate(startSample.x, startSample.y);
     ctx.rotate(Math.atan2(startSample.ty, startSample.tx));
     const hw = startSample.halfWidth;
-    const sqSize = 14;
+    const sqSize = 20;
     const cols = 2;
     const rows = Math.floor((hw * 2) / sqSize);
     for (let r = 0; r < rows; r += 1) {
@@ -423,8 +433,8 @@ export class VerticeKartsScene extends Phaser.Scene {
     }
     // Pilares laterales del arco de largada
     ctx.fillStyle = '#F59E0B';
-    ctx.fillRect(-10, -hw - 16, 20, 14);
-    ctx.fillRect(-10, hw + 2, 20, 14);
+    ctx.fillRect(-14, -hw - 22, 28, 20);
+    ctx.fillRect(-14, hw + 2, 28, 20);
     ctx.restore();
 
     // 6. Decoración ambiental estática
@@ -496,10 +506,10 @@ export class VerticeKartsScene extends Phaser.Scene {
       for (let i = 0; i < samples.length; i += 1) {
         const a = samples[i];
         const b = samples[(i + 1) % samples.length];
-        const curbA = a.halfWidth + 8;
-        const curbB = b.halfWidth + 8;
+        const curbA = a.halfWidth + 11;
+        const curbB = b.halfWidth + 11;
         ctx.fillStyle =
-          Math.floor(i / 2) % 2 === 0
+          Math.floor(i / 3) % 2 === 0
             ? track.palette.curbPrimaryHex
             : track.palette.curbSecondaryHex;
         ctx.beginPath();
@@ -535,7 +545,7 @@ export class VerticeKartsScene extends Phaser.Scene {
       // Tablones de puente en sectores de madera
       if (a.surface === 'wood') {
         ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(a.x + a.nx * a.halfWidth, a.y + a.ny * a.halfWidth);
         ctx.lineTo(a.x - a.nx * a.halfWidth, a.y - a.ny * a.halfWidth);
@@ -544,9 +554,9 @@ export class VerticeKartsScene extends Phaser.Scene {
     }
 
     // Línea discontinua central o flechas de atajo
-    ctx.strokeStyle = isShortcut ? 'rgba(250, 204, 21, 0.55)' : 'rgba(248, 250, 252, 0.22)';
-    ctx.lineWidth = isShortcut ? 4 : 3;
-    ctx.setLineDash([22, 22]);
+    ctx.strokeStyle = isShortcut ? 'rgba(250, 204, 21, 0.6)' : 'rgba(248, 250, 252, 0.24)';
+    ctx.lineWidth = isShortcut ? 5 : 4;
+    ctx.setLineDash([32, 28]);
     ctx.beginPath();
     for (let i = 0; i < samples.length; i += 1) {
       const s = samples[i];
@@ -565,7 +575,7 @@ export class VerticeKartsScene extends Phaser.Scene {
   ): void {
     ctx.save();
     ctx.translate(prop.x, prop.y);
-    ctx.scale(prop.scale, prop.scale);
+    ctx.scale(prop.scale * 1.28, prop.scale * 1.28);
 
     if (prop.kind === 'palm') {
       ctx.fillStyle = 'rgba(0,0,0,0.28)';
@@ -710,7 +720,7 @@ export class VerticeKartsScene extends Phaser.Scene {
       if (st.kind !== 'tunnel') continue;
       for (const s of track.samples) {
         if (s.progress < st.startProgress || s.progress > st.endProgress) continue;
-        const hw = s.halfWidth + 10;
+        const hw = s.halfWidth + 14;
         tunnelGraphics.save();
         tunnelGraphics.translateCanvas(s.x, s.y);
         tunnelGraphics.rotateCanvas(Math.atan2(s.ty, s.tx));
@@ -718,13 +728,13 @@ export class VerticeKartsScene extends Phaser.Scene {
           track.id === 'ciudad-neon' ? 0x0f172a : 0x3f2e25,
           0.9,
         );
-        tunnelGraphics.fillRect(-18, -hw, 36, hw * 2);
+        tunnelGraphics.fillRect(-26, -hw, 52, hw * 2);
         tunnelGraphics.fillStyle(
           track.id === 'ciudad-neon' ? 0x38bdf8 : 0xd97706,
-          0.65,
+          0.68,
         );
-        tunnelGraphics.fillRect(-18, -hw, 36, 5);
-        tunnelGraphics.fillRect(-18, hw - 5, 36, 5);
+        tunnelGraphics.fillRect(-26, -hw, 52, 7);
+        tunnelGraphics.fillRect(-26, hw - 7, 52, 7);
         tunnelGraphics.restore();
       }
     }
@@ -734,12 +744,12 @@ export class VerticeKartsScene extends Phaser.Scene {
     this.boxNodes.clear();
     for (const anchor of track.itemBoxes) {
       const c = this.add.container(anchor.x, anchor.y).setDepth(20);
-      const glow = this.add.circle(0, 0, 22, 0xfacc15, 0.2);
-      const cube = this.add.rectangle(0, 0, 26, 26, 0xf59e0b, 0.92).setStrokeStyle(2.5, 0xffffff);
+      const glow = this.add.circle(0, 0, 26, 0xfacc15, 0.22);
+      const cube = this.add.rectangle(0, 0, 32, 32, 0xf59e0b, 0.94).setStrokeStyle(3, 0xffffff);
       const q = this.add
         .text(0, 0, '?', {
           fontFamily: 'Outfit, sans-serif',
-          fontSize: '18px',
+          fontSize: '21px',
           fontStyle: 'bold',
           color: '#090B10',
         })
@@ -756,22 +766,23 @@ export class VerticeKartsScene extends Phaser.Scene {
       this.boostPadGraphics.save();
       this.boostPadGraphics.translateCanvas(pad.x, pad.y);
       this.boostPadGraphics.rotateCanvas(pad.angle);
-      this.boostPadGraphics.fillStyle(0x0f172a, 0.85);
-      this.boostPadGraphics.fillRoundedRect(-pad.length / 2, -pad.width / 2, pad.length, pad.width, 6);
-      this.boostPadGraphics.lineStyle(2, 0x38bdf8, 0.85);
-      this.boostPadGraphics.strokeRoundedRect(-pad.length / 2, -pad.width / 2, pad.length, pad.width, 6);
+      this.boostPadGraphics.fillStyle(0x0f172a, 0.86);
+      this.boostPadGraphics.fillRoundedRect(-pad.length / 2, -pad.width / 2, pad.length, pad.width, 8);
+      this.boostPadGraphics.lineStyle(2.5, 0x38bdf8, 0.88);
+      this.boostPadGraphics.strokeRoundedRect(-pad.length / 2, -pad.width / 2, pad.length, pad.width, 8);
 
+      const step = pad.length / 3.8;
       for (let i = -1; i <= 1; i += 1) {
-        const x = i * 20;
+        const x = i * step;
         const alpha = ((Math.floor(time / 120) + i + 3) % 3) === 0 ? 1 : 0.45 * pulse + 0.25;
         this.boostPadGraphics.fillStyle(i === 1 ? 0xfacc15 : 0x38bdf8, alpha);
         this.boostPadGraphics.fillTriangle(
-          x - 6,
-          -pad.width * 0.32,
-          x + 9,
+          x - 10,
+          -pad.width * 0.34,
+          x + 14,
           0,
-          x - 6,
-          pad.width * 0.32,
+          x - 10,
+          pad.width * 0.34,
         );
       }
       this.boostPadGraphics.restore();
@@ -830,26 +841,26 @@ export class VerticeKartsScene extends Phaser.Scene {
 
       const canvasTexKey = `kart-tex-${kart.playerId}-${Date.now()}`;
       const canvasEl = document.createElement('canvas');
-      canvasEl.width = 96;
-      canvasEl.height = 72;
+      canvasEl.width = 160;
+      canvasEl.height = 116;
       const canvasTex = this.textures.addCanvas(canvasTexKey, canvasEl);
       if (!canvasTex) continue;
 
-      const shadow = this.add.ellipse(4, 6, 62, 36, 0x000000, 0.35);
+      const shadow = this.add.ellipse(5, 7, 78, 44, 0x000000, 0.36);
       const sprite = this.add.image(0, 0, canvasTexKey);
       const shieldRing = this.add
-        .circle(0, 0, 36, 0x06b6d4, 0.16)
-        .setStrokeStyle(3, 0x67e8f9, 0.9)
+        .circle(0, 0, 46, 0x06b6d4, 0.16)
+        .setStrokeStyle(3.5, 0x67e8f9, 0.9)
         .setVisible(false);
 
       const nameText = this.add
-        .text(0, -34, `#${kart.rank} ${kart.nickname}`, {
+        .text(0, -44, `#${kart.rank} ${kart.nickname}`, {
           fontFamily: 'Plus Jakarta Sans, sans-serif',
-          fontSize: '13px',
+          fontSize: '14px',
           fontStyle: 'bold',
           color: '#F8FAFC',
-          backgroundColor: 'rgba(9, 11, 16, 0.78)',
-          padding: { x: 6, y: 2 },
+          backgroundColor: 'rgba(9, 11, 16, 0.82)',
+          padding: { x: 7, y: 2.5 },
         })
         .setOrigin(0.5);
 
@@ -900,8 +911,10 @@ export class VerticeKartsScene extends Phaser.Scene {
     node.nameText.setText(`#${kart.rank} ${kart.nickname}`);
     node.nameText.setColor(kart.rank === 1 ? '#FACC15' : '#F8FAFC');
 
-    const key = `${kart.vehicleId}:${kart.characterId}:${kart.kartColorId}:${kart.steerInput}:${mood}`;
-    const shouldAnimate = kart.throttleInput || kart.boostMs > 0 || mood === 'win' || mood === 'hit';
+    const speedStep = Math.round(kart.speed / 55);
+    const key = `${kart.vehicleId}:${kart.characterId}:${kart.kartColorId}:${kart.steerInput}:${kart.brakeInput ? 1 : 0}:${kart.drifting ? 1 : 0}:${speedStep}:${mood}`;
+    const shouldAnimate =
+      kart.throttleInput || kart.speed > 20 || kart.boostMs > 0 || mood === 'win' || mood === 'hit';
     const now = performance.now();
 
     if (!force && key === node.lastRenderKey && (!shouldAnimate || now - node.lastRefreshAt < 65)) {
@@ -916,12 +929,16 @@ export class VerticeKartsScene extends Phaser.Scene {
     ctx.clearRect(0, 0, node.canvasEl.width, node.canvasEl.height);
     ctx.save();
     ctx.translate(node.canvasEl.width / 2, node.canvasEl.height / 2);
+    ctx.scale(1.42, 1.42);
     drawKartComposite(ctx, {
       vehicleId: kart.vehicleId,
       characterId: kart.characterId,
       colorId: kart.kartColorId,
       steer: kart.steerInput,
       throttle: kart.throttleInput,
+      brake: kart.brakeInput,
+      drifting: kart.drifting,
+      speedRatio: Math.min(1.3, kart.speed / 540),
       mood,
       timeSec,
       withShadow: false,
@@ -1030,51 +1047,60 @@ export class VerticeKartsScene extends Phaser.Scene {
     const activeNodes = Array.from(this.kartNodes.values());
     if (activeNodes.length === 0) return;
 
-    // Foco en un jugador específico
+    // Foco en un jugador específico con anticipación de curvas
     if (this.cameraMode !== 'AUTO_PACK') {
       const target = this.kartNodes.get(this.cameraMode);
       if (target) {
         const snap = frame.karts.find((k) => k.playerId === target.playerId);
-        const leadX = target.interpX + (snap?.vx ?? 0) * 0.18;
-        const leadY = target.interpY + (snap?.vy ?? 0) * 0.18;
+        const leadX = target.interpX + (snap?.vx ?? 0) * 0.22;
+        const leadY = target.interpY + (snap?.vy ?? 0) * 0.22;
         this.camX = Phaser.Math.Linear(this.camX, leadX, Math.min(1, dt * 6));
         this.camY = Phaser.Math.Linear(this.camY, leadY, Math.min(1, dt * 6));
-        this.camZoom = Phaser.Math.Linear(this.camZoom, 0.92, Math.min(1, dt * 4));
+        this.camZoom = Phaser.Math.Linear(this.camZoom, 0.98, Math.min(1, dt * 4));
         cam.setZoom(this.camZoom);
         cam.centerOn(this.camX, this.camY);
         return;
       }
     }
 
-    // AUTO_PACK: intenta encuadrar a todos si están cerca; si se dispersan mucho, sigue al pelotón puntero
+    // AUTO_PACK: mantener vehículos grandes y nítidos [0.66 .. 1.04] con anticipación de pelotón
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
+    let sumVx = 0;
+    let sumVy = 0;
 
     for (const n of activeNodes) {
       if (n.interpX < minX) minX = n.interpX;
       if (n.interpX > maxX) maxX = n.interpX;
       if (n.interpY < minY) minY = n.interpY;
       if (n.interpY > maxY) maxY = n.interpY;
+      const snap = frame.karts.find((k) => k.playerId === n.playerId);
+      if (snap) {
+        sumVx += snap.vx;
+        sumVy += snap.vy;
+      }
     }
 
-    const spanW = Math.max(380, maxX - minX + 420);
-    const spanH = Math.max(280, maxY - minY + 340);
+    const spanW = Math.max(460, maxX - minX + 520);
+    const spanH = Math.max(340, maxY - minY + 420);
     const idealZoomAll = Math.min(viewW / spanW, viewH / spanH);
 
-    if (idealZoomAll >= 0.56 || activeNodes.length === 1) {
-      const targetZoom = Math.max(0.56, Math.min(0.95, idealZoomAll));
-      this.camX = Phaser.Math.Linear(this.camX, (minX + maxX) / 2, Math.min(1, dt * 5));
-      this.camY = Phaser.Math.Linear(this.camY, (minY + maxY) / 2, Math.min(1, dt * 5));
+    if (idealZoomAll >= 0.66 || activeNodes.length === 1) {
+      const avgVx = sumVx / activeNodes.length;
+      const avgVy = sumVy / activeNodes.length;
+      const targetZoom = Math.max(0.66, Math.min(1.04, idealZoomAll));
+      this.camX = Phaser.Math.Linear(this.camX, (minX + maxX) / 2 + avgVx * 0.14, Math.min(1, dt * 5));
+      this.camY = Phaser.Math.Linear(this.camY, (minY + maxY) / 2 + avgVy * 0.14, Math.min(1, dt * 5));
       this.camZoom = Phaser.Math.Linear(this.camZoom, targetZoom, Math.min(1, dt * 3.5));
     } else {
-      // Seguir al líder + rivales cercanos dentro del pelotón de punta
+      // Seguir al líder + pelotón de punta (<=1050px) manteniendo zoom legible
       const leaderSnap = frame.karts.find((k) => k.rank === 1) ?? frame.karts[0];
       const leaderNode = leaderSnap ? this.kartNodes.get(leaderSnap.playerId) : activeNodes[0];
       if (leaderNode) {
         const packNodes = activeNodes.filter(
-          (n) => Math.hypot(n.interpX - leaderNode.interpX, n.interpY - leaderNode.interpY) < 760,
+          (n) => Math.hypot(n.interpX - leaderNode.interpX, n.interpY - leaderNode.interpY) < 1050,
         );
         let pMinX = leaderNode.interpX;
         let pMaxX = leaderNode.interpX;
@@ -1087,17 +1113,91 @@ export class VerticeKartsScene extends Phaser.Scene {
           pMaxY = Math.max(pMaxY, p.interpY);
         }
         const packZoom = Math.max(
-          0.62,
-          Math.min(0.88, Math.min(viewW / (pMaxX - pMinX + 460), viewH / (pMaxY - pMinY + 380))),
+          0.68,
+          Math.min(0.98, Math.min(viewW / (pMaxX - pMinX + 520), viewH / (pMaxY - pMinY + 420))),
         );
-        this.camX = Phaser.Math.Linear(this.camX, (pMinX + pMaxX) / 2, Math.min(1, dt * 5));
-        this.camY = Phaser.Math.Linear(this.camY, (pMinY + pMaxY) / 2, Math.min(1, dt * 5));
+        const leadVx = leaderSnap?.vx ?? 0;
+        const leadVy = leaderSnap?.vy ?? 0;
+        this.camX = Phaser.Math.Linear(this.camX, (pMinX + pMaxX) / 2 + leadVx * 0.16, Math.min(1, dt * 5));
+        this.camY = Phaser.Math.Linear(this.camY, (pMinY + pMaxY) / 2 + leadVy * 0.16, Math.min(1, dt * 5));
         this.camZoom = Phaser.Math.Linear(this.camZoom, packZoom, Math.min(1, dt * 3.5));
       }
     }
 
     cam.setZoom(this.camZoom);
     cam.centerOn(this.camX, this.camY);
+  }
+
+  private updateOffscreenIndicators(frame: KartFrameState): void {
+    const cam = this.cameras.main;
+    const viewW = Math.max(320, cam.width);
+    const viewH = Math.max(240, cam.height);
+    const showIndicators = frame.phase === 'RACING' && this.cameraMode !== 'OVERVIEW';
+
+    const activeIds = new Set(frame.karts.map((k) => k.playerId));
+    for (const [id, marker] of this.offscreenNodes.entries()) {
+      if (!activeIds.has(id)) {
+        marker.container.destroy();
+        this.offscreenNodes.delete(id);
+      }
+    }
+
+    for (const kart of frame.karts) {
+      const node = this.kartNodes.get(kart.playerId);
+      let marker = this.offscreenNodes.get(kart.playerId);
+      if (!marker) {
+        const bg = this.add.circle(0, 0, 14, hexToNum(kart.kartColorHex), 0.95).setStrokeStyle(2.5, 0xf8fafc, 0.95);
+        const arrow = this.add.triangle(0, -18, 0, -8, -7, 4, 7, 4, 0xfacc15, 1);
+        const rankText = this.add
+          .text(0, 0, `${kart.rank}`, {
+            fontFamily: 'JetBrains Mono, monospace',
+            fontSize: '12px',
+            fontStyle: 'bold',
+            color: '#090B10',
+          })
+          .setOrigin(0.5);
+        const container = this.add
+          .container(0, 0, [arrow, bg, rankText])
+          .setScrollFactor(0)
+          .setDepth(65)
+          .setVisible(false);
+        marker = { container, bg, arrow, rankText };
+        this.offscreenNodes.set(kart.playerId, marker);
+      }
+
+      if (!showIndicators || !node || !kart.connected) {
+        marker.container.setVisible(false);
+        continue;
+      }
+
+      const sx = (node.interpX - cam.worldView.x) * cam.zoom;
+      const sy = (node.interpY - cam.worldView.y) * cam.zoom;
+
+      if (sx >= -12 && sx <= viewW + 12 && sy >= -12 && sy <= viewH + 12) {
+        marker.container.setVisible(false);
+        continue;
+      }
+
+      const cx = viewW / 2;
+      const cy = viewH / 2;
+      const dx = sx - cx;
+      const dy = sy - cy;
+      const marginX = viewW / 2 - 34;
+      const marginY = viewH / 2 - 34;
+      const scaleX = Math.abs(dx) > 0.001 ? marginX / Math.abs(dx) : Infinity;
+      const scaleY = Math.abs(dy) > 0.001 ? marginY / Math.abs(dy) : Infinity;
+      const t = Math.min(scaleX, scaleY);
+
+      const px = cx + dx * t;
+      const py = cy + dy * t;
+      const angle = Math.atan2(dy, dx);
+
+      marker.bg.setFillStyle(hexToNum(kart.kartColorHex), 0.95);
+      marker.rankText.setText(`${kart.rank}`);
+      marker.arrow.setPosition(Math.cos(angle) * 18, Math.sin(angle) * 18);
+      marker.arrow.setRotation(angle + Math.PI / 2);
+      marker.container.setPosition(px, py).setVisible(true);
+    }
   }
 
   private cleanupTexturesAndNodes(): void {
@@ -1108,6 +1208,10 @@ export class VerticeKartsScene extends Phaser.Scene {
       }
     }
     this.kartNodes.clear();
+    for (const marker of this.offscreenNodes.values()) {
+      marker.container.destroy();
+    }
+    this.offscreenNodes.clear();
     this.boxNodes.clear();
     if (this.trackTextureKey && this.textures.exists(this.trackTextureKey)) {
       this.textures.remove(this.trackTextureKey);

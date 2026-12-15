@@ -164,7 +164,7 @@ function buildClosedSplineSamples(
   }> = [];
 
   const n = waypoints.length;
-  const subSteps = 28;
+  const subSteps = 30;
 
   for (let i = 0; i < n; i += 1) {
     const p0 = waypoints[(i - 1 + n) % n];
@@ -177,15 +177,14 @@ function buildClosedSplineSamples(
       const x = catmullRom(p0.x, p1.x, p2.x, p3.x, t);
       const y = catmullRom(p0.y, p1.y, p2.y, p3.y, t);
       const halfWidth = p1.halfWidth + (p2.halfWidth - p1.halfWidth) * t;
-      const sh1 = p1.shoulderWidth ?? 34;
-      const sh2 = p2.shoulderWidth ?? 34;
+      const sh1 = p1.shoulderWidth ?? 52;
+      const sh2 = p2.shoulderWidth ?? 52;
       const shoulderWidth = sh1 + (sh2 - sh1) * t;
       const surface = t < 0.5 ? (p1.surface ?? 'asphalt') : (p2.surface ?? 'asphalt');
       rawPoints.push({ x, y, halfWidth, shoulderWidth, surface });
     }
   }
 
-  // Calcular longitudes acumuladas para muestrear a distancia uniforme
   const cumDist: number[] = [0];
   let totalLength = 0;
   for (let i = 1; i <= rawPoints.length; i += 1) {
@@ -260,14 +259,15 @@ function buildOpenShortcutSamples(
     const p1 = padded[i];
     const p2 = padded[i + 1];
     const p3 = padded[i + 2];
-    const steps = 16;
+    const steps = 18;
     for (let s = 0; s < steps; s += 1) {
       const t = s / steps;
       raw.push({
         x: catmullRom(p0.x, p1.x, p2.x, p3.x, t),
         y: catmullRom(p0.y, p1.y, p2.y, p3.y, t),
         halfWidth: p1.halfWidth + (p2.halfWidth - p1.halfWidth) * t,
-        shoulderWidth: (p1.shoulderWidth ?? 22) + ((p2.shoulderWidth ?? 22) - (p1.shoulderWidth ?? 22)) * t,
+        shoulderWidth:
+          (p1.shoulderWidth ?? 34) + ((p2.shoulderWidth ?? 34) - (p1.shoulderWidth ?? 34)) * t,
         surface: p1.surface ?? 'dirt',
       });
     }
@@ -277,7 +277,7 @@ function buildOpenShortcutSamples(
     x: last.x,
     y: last.y,
     halfWidth: last.halfWidth,
-    shoulderWidth: last.shoulderWidth ?? 22,
+    shoulderWidth: last.shoulderWidth ?? 34,
     surface: last.surface ?? 'dirt',
   });
 
@@ -380,8 +380,8 @@ function makePadAt(
   samples: readonly TrackSamplePoint[],
   progress: number,
   lateralOffset = 0,
-  width = 48,
-  length = 82,
+  width = 76,
+  length = 122,
 ): TrackBoostPad {
   const s = getSampleAtProgress(samples, progress);
   return {
@@ -399,9 +399,9 @@ function makeRampAt(
   samples: readonly TrackSamplePoint[],
   progress: number,
   lateralOffset = 0,
-  width = 76,
-  length = 74,
-  launchVz = 220,
+  width = 128,
+  length = 104,
+  launchVz = 230,
 ): TrackRamp {
   const s = getSampleAtProgress(samples, progress);
   return {
@@ -421,7 +421,7 @@ function makeObstacleAt(
   samples: readonly TrackSamplePoint[],
   progress: number,
   lateralOffset: number,
-  radius = 20,
+  radius = 25,
 ): TrackObstacle {
   const s = getSampleAtProgress(samples, progress);
   return {
@@ -441,7 +441,7 @@ function generateTrackDecor(
   kinds: TrackDecorProp['kind'][],
   count: number,
   seed: number,
-  minClearance = 155,
+  minClearance = 210,
   colors?: readonly string[],
 ): TrackDecorProp[] {
   const props: TrackDecorProp[] = [];
@@ -452,15 +452,18 @@ function generateTrackDecor(
   };
 
   let attempts = 0;
-  while (props.length < count && attempts < count * 14) {
+  while (props.length < count && attempts < count * 16) {
     attempts += 1;
-    const x = 90 + rand() * (worldWidth - 180);
-    const y = 90 + rand() * (worldHeight - 180);
+    const x = 130 + rand() * (worldWidth - 260);
+    const y = 130 + rand() * (worldHeight - 260);
 
     let tooClose = false;
     for (let i = 0; i < samples.length; i += 2) {
       const sp = samples[i];
-      if (Math.hypot(x - sp.x, y - sp.y) < sp.halfWidth + sp.shoulderWidth + minClearance * 0.45) {
+      if (
+        Math.hypot(x - sp.x, y - sp.y) <
+        sp.halfWidth + sp.shoulderWidth + minClearance * 0.48
+      ) {
         tooClose = true;
         break;
       }
@@ -470,7 +473,7 @@ function generateTrackDecor(
     for (const sc of shortcuts) {
       for (let i = 0; i < sc.samples.length; i += 2) {
         const sp = sc.samples[i];
-        if (Math.hypot(x - sp.x, y - sp.y) < sp.halfWidth + sp.shoulderWidth + 68) {
+        if (Math.hypot(x - sp.x, y - sp.y) < sp.halfWidth + sp.shoulderWidth + 86) {
           tooClose = true;
           break;
         }
@@ -484,7 +487,7 @@ function generateTrackDecor(
       kind,
       x,
       y,
-      scale: 0.78 + rand() * 0.65,
+      scale: 0.95 + rand() * 0.72,
       rotation: rand() * Math.PI * 2,
       colorHex: colors ? colors[Math.floor(rand() * colors.length)] : undefined,
     });
@@ -493,59 +496,75 @@ function generateTrackDecor(
   return props;
 }
 
-// ==================== CIRCUITO 1: COSTA VERDE ====================
+// ==================== CIRCUITO 1: COSTA VERDE (5800 x 3800) ====================
+// Pista amplia costera (370-430 px de asfalto), puente largo, bahía interior y sendero atajo.
 const costaWaypoints: TrackWaypoint[] = [
-  { x: 1180, y: 1810, halfWidth: 96, shoulderWidth: 36 }, // Recta principal / Largada
-  { x: 1840, y: 1810, halfWidth: 96, shoulderWidth: 36 },
-  { x: 2490, y: 1710, halfWidth: 92, shoulderWidth: 38 },
-  { x: 2810, y: 1320, halfWidth: 88, shoulderWidth: 34 }, // Curva playa este
-  { x: 2630, y: 880, halfWidth: 86, shoulderWidth: 32, surface: 'wood' }, // Puente sobre bahía
-  { x: 2770, y: 460, halfWidth: 86, shoulderWidth: 36 },
-  { x: 2330, y: 290, halfWidth: 86, shoulderWidth: 38 }, // Horquilla norte
-  { x: 1820, y: 450, halfWidth: 88, shoulderWidth: 38 },
-  { x: 1470, y: 790, halfWidth: 90, shoulderWidth: 40 }, // Bahía interior (sector de atajo)
-  { x: 1090, y: 430, halfWidth: 88, shoulderWidth: 38 },
-  { x: 610, y: 330, halfWidth: 86, shoulderWidth: 36 },
-  { x: 350, y: 690, halfWidth: 88, shoulderWidth: 36 },
-  { x: 400, y: 1210, halfWidth: 90, shoulderWidth: 36 },
-  { x: 620, y: 1680, halfWidth: 94, shoulderWidth: 36 },
+  { x: 1850, y: 3280, halfWidth: 215, shoulderWidth: 60 }, // Recta principal / Largada amplia
+  { x: 3550, y: 3280, halfWidth: 215, shoulderWidth: 60 },
+  { x: 4720, y: 3120, halfWidth: 205, shoulderWidth: 58 }, // Curvón veloz sureste
+  { x: 5280, y: 2420, halfWidth: 196, shoulderWidth: 56 },
+  { x: 5160, y: 1640, halfWidth: 192, shoulderWidth: 52, surface: 'wood' }, // Puente sobre bahía
+  { x: 5260, y: 840, halfWidth: 196, shoulderWidth: 56 },
+  { x: 4520, y: 440, halfWidth: 196, shoulderWidth: 56 }, // Recta faro norte
+  { x: 3680, y: 540, halfWidth: 192, shoulderWidth: 56 },
+  { x: 3380, y: 1290, halfWidth: 195, shoulderWidth: 58 }, // Península sur interior
+  { x: 2640, y: 1350, halfWidth: 195, shoulderWidth: 58 },
+  { x: 2220, y: 560, halfWidth: 192, shoulderWidth: 56 }, // Curva mirador norte
+  { x: 1320, y: 440, halfWidth: 196, shoulderWidth: 56 },
+  { x: 580, y: 860, halfWidth: 192, shoulderWidth: 54 }, // Descenso oeste
+  { x: 640, y: 1640, halfWidth: 195, shoulderWidth: 56 },
+  { x: 1320, y: 2050, halfWidth: 195, shoulderWidth: 56 }, // Sector S tropical
+  { x: 600, y: 2540, halfWidth: 196, shoulderWidth: 56 },
+  { x: 820, y: 3180, halfWidth: 205, shoulderWidth: 58 }, // Curva ingreso a recta meta
 ];
 
-const costaSpline = buildClosedSplineSamples(costaWaypoints, 300);
+const costaSpline = buildClosedSplineSamples(costaWaypoints, 620);
 const costaCheckpoints = buildCheckpoints(costaSpline.samples, [
   0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875,
 ]);
 
-// Atajo Costa Verde: corta el rodeo norte entre 0.39 y 0.50 -> pasa dentro del sector 3 -> 4 (0.375..0.50)
-const costaEntry = getSampleAtProgress(costaSpline.samples, 0.39);
-const costaExit = getSampleAtProgress(costaSpline.samples, 0.49);
+// Atajo Costa Verde: corta el sector S tropical oeste entre 0.762 y 0.862 (dentro del sector 6 -> 7: 0.750..0.875)
+const costaEntry = getSampleAtProgress(costaSpline.samples, 0.762);
+const costaExit = getSampleAtProgress(costaSpline.samples, 0.862);
 const costaShortcut: TrackShortcut = {
   id: 'costa-selva',
   name: 'Sendero de palmeras',
-  entryProgress: 0.39,
-  exitProgress: 0.49,
-  sectorCheckpointIndex: 3,
+  entryProgress: 0.762,
+  exitProgress: 0.862,
+  sectorCheckpointIndex: 6,
   samples: buildOpenShortcutSamples(
     [
-      { x: costaEntry.x, y: costaEntry.y, halfWidth: 56, shoulderWidth: 26, surface: 'dirt' },
-      { x: 1890, y: 470, halfWidth: 50, shoulderWidth: 24, surface: 'dirt' },
-      { x: 1680, y: 570, halfWidth: 50, shoulderWidth: 24, surface: 'dirt' },
-      { x: costaExit.x, y: costaExit.y, halfWidth: 56, shoulderWidth: 26, surface: 'dirt' },
+      { x: costaEntry.x, y: costaEntry.y, halfWidth: 108, shoulderWidth: 38, surface: 'dirt' },
+      {
+        x: costaEntry.x * 0.65 + costaExit.x * 0.35 - 70,
+        y: costaEntry.y * 0.65 + costaExit.y * 0.35 + 15,
+        halfWidth: 96,
+        shoulderWidth: 34,
+        surface: 'dirt',
+      },
+      {
+        x: costaEntry.x * 0.35 + costaExit.x * 0.65 - 70,
+        y: costaEntry.y * 0.35 + costaExit.y * 0.65 - 15,
+        halfWidth: 96,
+        shoulderWidth: 34,
+        surface: 'dirt',
+      },
+      { x: costaExit.x, y: costaExit.y, halfWidth: 108, shoulderWidth: 38, surface: 'dirt' },
     ],
-    44,
-    0.39,
-    0.49,
+    60,
+    0.762,
+    0.862,
   ),
 };
 
 export const TRACK_COSTA_VERDE: KartTrackDefinition = {
   id: 'costa-verde',
   name: 'Costa Verde',
-  subtitle: 'Bahías turquesa, puente de madera, césped tropical y sendero entre palmeras.',
+  subtitle: 'Autopista costera amplia, puente de madera sobre bahía turquesa y sendero entre palmeras.',
   difficultyLabel: 'Accesible',
   recommendedLaps: 3,
-  worldWidth: 3200,
-  worldHeight: 2200,
+  worldWidth: 5800,
+  worldHeight: 3800,
   totalLength: costaSpline.totalLength,
   palette: {
     bgHex: '#0D2D24',
@@ -562,100 +581,122 @@ export const TRACK_COSTA_VERDE: KartTrackDefinition = {
   checkpoints: costaCheckpoints,
   shortcuts: [costaShortcut],
   boostPads: [
-    makePadAt('cv-pad-1', costaSpline.samples, 0.14, 0),
-    makePadAt('cv-pad-2', costaSpline.samples, 0.68, -28),
+    makePadAt('cv-pad-1', costaSpline.samples, 0.08, 0, 82, 130),
+    makePadAt('cv-pad-2', costaSpline.samples, 0.32, -62, 78, 125),
+    makePadAt('cv-pad-3', costaSpline.samples, 0.64, 58, 78, 125),
+    makePadAt('cv-pad-4', costaSpline.samples, 0.91, -40, 82, 130),
     {
       id: 'cv-pad-short',
-      x: costaShortcut.samples[22].x,
-      y: costaShortcut.samples[22].y,
-      angle: Math.atan2(costaShortcut.samples[22].ty, costaShortcut.samples[22].tx),
-      width: 44,
-      length: 76,
+      x: costaShortcut.samples[30].x,
+      y: costaShortcut.samples[30].y,
+      angle: Math.atan2(costaShortcut.samples[30].ty, costaShortcut.samples[30].tx),
+      width: 74,
+      length: 120,
     },
   ],
-  ramps: [makeRampAt('cv-ramp-bridge', costaSpline.samples, 0.255, 0, 82, 70, 210)],
+  ramps: [
+    makeRampAt('cv-ramp-bridge', costaSpline.samples, 0.23, 0, 136, 108, 225),
+    makeRampAt('cv-ramp-west', costaSpline.samples, 0.72, 42, 128, 104, 215),
+  ],
   obstacles: [
-    makeObstacleAt('cv-obs-1', 'log', costaSpline.samples, 0.21, 36, 20),
-    makeObstacleAt('cv-obs-2', 'rock', costaSpline.samples, 0.56, -34, 21),
-    makeObstacleAt('cv-obs-3', 'log', costaSpline.samples, 0.81, 32, 20),
+    makeObstacleAt('cv-obs-1', 'log', costaSpline.samples, 0.17, 94, 26),
+    makeObstacleAt('cv-obs-2', 'rock', costaSpline.samples, 0.35, -92, 26),
+    makeObstacleAt('cv-obs-3', 'log', costaSpline.samples, 0.56, 86, 26),
+    makeObstacleAt('cv-obs-4', 'rock', costaSpline.samples, 0.79, -90, 26),
   ],
   itemBoxes: [
-    ...buildItemBoxRow('cv-box-a', costaSpline.samples, 0.18, [-44, 0, 44]),
-    ...buildItemBoxRow('cv-box-b', costaSpline.samples, 0.54, [-44, 0, 44]),
-    ...buildItemBoxRow('cv-box-c', costaSpline.samples, 0.85, [-44, 0, 44]),
+    ...buildItemBoxRow('cv-box-a', costaSpline.samples, 0.14, [-108, -36, 36, 108]),
+    ...buildItemBoxRow('cv-box-b', costaSpline.samples, 0.495, [-100, -34, 34, 100]),
+    ...buildItemBoxRow('cv-box-c', costaSpline.samples, 0.69, [-100, -34, 34, 100]),
+    ...buildItemBoxRow('cv-box-d', costaSpline.samples, 0.87, [-104, -35, 35, 104]),
   ],
   structures: [
-    { id: 'cv-bridge', kind: 'bridge', startProgress: 0.22, endProgress: 0.3, label: 'Puente Bahía' },
+    { id: 'cv-bridge', kind: 'bridge', startProgress: 0.21, endProgress: 0.29, label: 'Puente Bahía' },
   ],
   zones: [
-    { kind: 'water', x: 2950, y: 920, rx: 360, ry: 270, rotation: -0.2 },
-    { kind: 'water', x: 1470, y: 1120, rx: 280, ry: 170, rotation: 0.12 },
+    { kind: 'water', x: 5460, y: 1640, rx: 320, ry: 520, rotation: 0.04 },
+    { kind: 'water', x: 3000, y: 2150, rx: 640, ry: 380, rotation: 0.08 },
   ],
   decor: generateTrackDecor(
     costaSpline.samples,
     [costaShortcut],
-    3200,
-    2200,
+    5800,
+    3800,
     ['palm', 'bush', 'palm'],
-    74,
+    130,
     1024,
   ),
 };
 
-// ==================== CIRCUITO 2: CIUDAD NEÓN ====================
+// ==================== CIRCUITO 2: CIUDAD NEÓN (5800 x 3800) ====================
+// Circuito urbano ancho (330-410 px), rectas veloces, chicanes técnicas, 2 túneles luminosos y pasaje subterráneo.
 const neonWaypoints: TrackWaypoint[] = [
-  { x: 1020, y: 1840, halfWidth: 92, shoulderWidth: 30 }, // Avenida Principal
-  { x: 2040, y: 1840, halfWidth: 92, shoulderWidth: 30 },
-  { x: 2680, y: 1740, halfWidth: 84, shoulderWidth: 28 }, // Curva 90° este
-  { x: 2820, y: 1320, halfWidth: 80, shoulderWidth: 26 },
-  { x: 2370, y: 1120, halfWidth: 78, shoulderWidth: 26 }, // Chicane técnica
-  { x: 2770, y: 780, halfWidth: 78, shoulderWidth: 26 },
-  { x: 2630, y: 340, halfWidth: 82, shoulderWidth: 28 },
-  { x: 2060, y: 320, halfWidth: 82, shoulderWidth: 28 },
-  { x: 1650, y: 630, halfWidth: 84, shoulderWidth: 28 }, // Túnel luminoso
-  { x: 1260, y: 340, halfWidth: 80, shoulderWidth: 28 },
-  { x: 650, y: 320, halfWidth: 80, shoulderWidth: 28 },
-  { x: 350, y: 600, halfWidth: 78, shoulderWidth: 28 },
-  { x: 640, y: 980, halfWidth: 76, shoulderWidth: 26 }, // Tramo estrecho S
-  { x: 350, y: 1390, halfWidth: 80, shoulderWidth: 28 },
-  { x: 520, y: 1780, halfWidth: 88, shoulderWidth: 30 },
+  { x: 1750, y: 3300, halfWidth: 205, shoulderWidth: 52 }, // Avenida Principal / Largada
+  { x: 3750, y: 3300, halfWidth: 205, shoulderWidth: 52 }, // Recta DRS / Nitro
+  { x: 4950, y: 3200, halfWidth: 185, shoulderWidth: 48 }, // Curva Estadio Este
+  { x: 5260, y: 2520, halfWidth: 176, shoulderWidth: 46 },
+  { x: 4480, y: 2180, halfWidth: 170, shoulderWidth: 46 }, // Chicane Plaza Láser
+  { x: 4380, y: 1500, halfWidth: 170, shoulderWidth: 46 },
+  { x: 5240, y: 1180, halfWidth: 176, shoulderWidth: 48 }, // Curva Torre Norte
+  { x: 5120, y: 460, halfWidth: 182, shoulderWidth: 48 },
+  { x: 4050, y: 420, halfWidth: 184, shoulderWidth: 48 }, // Autopista elevada norte
+  { x: 3280, y: 1060, halfWidth: 180, shoulderWidth: 46 }, // Túnel Central Luminoso
+  { x: 2480, y: 460, halfWidth: 180, shoulderWidth: 48 },
+  { x: 1320, y: 440, halfWidth: 182, shoulderWidth: 48 }, // Recta Distrito Tecnológico
+  { x: 560, y: 740, halfWidth: 176, shoulderWidth: 46 },
+  { x: 600, y: 1480, halfWidth: 170, shoulderWidth: 46 }, // Enlazadas S oeste
+  { x: 1440, y: 1820, halfWidth: 175, shoulderWidth: 48 },
+  { x: 580, y: 2320, halfWidth: 176, shoulderWidth: 48 }, // Horquilla Puerto Digital
+  { x: 680, y: 3140, halfWidth: 192, shoulderWidth: 50 },
 ];
 
-const neonSpline = buildClosedSplineSamples(neonWaypoints, 310);
+const neonSpline = buildClosedSplineSamples(neonWaypoints, 650);
 const neonCheckpoints = buildCheckpoints(neonSpline.samples, [
   0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875,
 ]);
 
-// Atajo Ciudad Neón: callejón tecnológico entre 0.64 y 0.74 (dentro sector 5 -> 6)
-const neonEntry = getSampleAtProgress(neonSpline.samples, 0.64);
-const neonExit = getSampleAtProgress(neonSpline.samples, 0.74);
+// Atajo Ciudad Neón: pasaje rápido entre 0.768 y 0.864 (dentro sector 6 -> 7: 0.750..0.875)
+const neonEntry = getSampleAtProgress(neonSpline.samples, 0.768);
+const neonExit = getSampleAtProgress(neonSpline.samples, 0.864);
 const neonShortcut: TrackShortcut = {
   id: 'neon-callejon',
   name: 'Pasaje Subterráneo',
-  entryProgress: 0.64,
-  exitProgress: 0.74,
-  sectorCheckpointIndex: 5,
+  entryProgress: 0.768,
+  exitProgress: 0.864,
+  sectorCheckpointIndex: 6,
   samples: buildOpenShortcutSamples(
     [
-      { x: neonEntry.x, y: neonEntry.y, halfWidth: 52, shoulderWidth: 18, surface: 'asphalt' },
-      { x: 740, y: 490, halfWidth: 48, shoulderWidth: 18, surface: 'asphalt' },
-      { x: 590, y: 740, halfWidth: 48, shoulderWidth: 18, surface: 'asphalt' },
-      { x: neonExit.x, y: neonExit.y, halfWidth: 52, shoulderWidth: 18, surface: 'asphalt' },
+      { x: neonEntry.x, y: neonEntry.y, halfWidth: 98, shoulderWidth: 32, surface: 'asphalt' },
+      {
+        x: neonEntry.x * 0.64 + neonExit.x * 0.36 - 85,
+        y: neonEntry.y * 0.64 + neonExit.y * 0.36 + 10,
+        halfWidth: 90,
+        shoulderWidth: 30,
+        surface: 'asphalt',
+      },
+      {
+        x: neonEntry.x * 0.34 + neonExit.x * 0.66 - 75,
+        y: neonEntry.y * 0.34 + neonExit.y * 0.66 - 10,
+        halfWidth: 90,
+        shoulderWidth: 30,
+        surface: 'asphalt',
+      },
+      { x: neonExit.x, y: neonExit.y, halfWidth: 98, shoulderWidth: 32, surface: 'asphalt' },
     ],
-    44,
-    0.64,
-    0.74,
+    60,
+    0.768,
+    0.864,
   ),
 };
 
 export const TRACK_CIUDAD_NEON: KartTrackDefinition = {
   id: 'ciudad-neon',
   name: 'Ciudad Neón',
-  subtitle: 'Asfalto nocturno, túneles luminosos, chicanes urbanas y curvas de derrape técnico.',
+  subtitle: 'Avenidas anchas nocturnas, túneles de neón, chicanes técnicas y adelantamientos al límite.',
   difficultyLabel: 'Técnica',
   recommendedLaps: 3,
-  worldWidth: 3200,
-  worldHeight: 2200,
+  worldWidth: 5800,
+  worldHeight: 3800,
   totalLength: neonSpline.totalLength,
   palette: {
     bgHex: '#070A14',
@@ -672,101 +713,121 @@ export const TRACK_CIUDAD_NEON: KartTrackDefinition = {
   checkpoints: neonCheckpoints,
   shortcuts: [neonShortcut],
   boostPads: [
-    makePadAt('cn-pad-1', neonSpline.samples, 0.08, 0),
-    makePadAt('cn-pad-2', neonSpline.samples, 0.34, 24),
-    makePadAt('cn-pad-3', neonSpline.samples, 0.56, -20),
+    makePadAt('cn-pad-1', neonSpline.samples, 0.06, 0, 80, 128),
+    makePadAt('cn-pad-2', neonSpline.samples, 0.29, 54, 76, 122),
+    makePadAt('cn-pad-3', neonSpline.samples, 0.56, -50, 76, 122),
+    makePadAt('cn-pad-4', neonSpline.samples, 0.89, 0, 80, 128),
     {
       id: 'cn-pad-short',
-      x: neonShortcut.samples[20].x,
-      y: neonShortcut.samples[20].y,
-      angle: Math.atan2(neonShortcut.samples[20].ty, neonShortcut.samples[20].tx),
-      width: 40,
-      length: 74,
+      x: neonShortcut.samples[28].x,
+      y: neonShortcut.samples[28].y,
+      angle: Math.atan2(neonShortcut.samples[28].ty, neonShortcut.samples[28].tx),
+      width: 72,
+      length: 118,
     },
   ],
-  ramps: [makeRampAt('cn-ramp-1', neonSpline.samples, 0.89, 0, 72, 68, 200)],
+  ramps: [
+    makeRampAt('cn-ramp-1', neonSpline.samples, 0.59, 0, 126, 100, 215),
+    makeRampAt('cn-ramp-2', neonSpline.samples, 0.92, 0, 132, 102, 220),
+  ],
   obstacles: [
-    makeObstacleAt('cn-pylon-1', 'pylon', neonSpline.samples, 0.22, -26, 17),
-    makeObstacleAt('cn-pylon-2', 'pylon', neonSpline.samples, 0.28, 28, 17),
-    makeObstacleAt('cn-pylon-3', 'pylon', neonSpline.samples, 0.77, 0, 18),
-    makeObstacleAt('cn-pylon-4', 'pylon', neonSpline.samples, 0.83, -24, 17),
+    makeObstacleAt('cn-pylon-1', 'pylon', neonSpline.samples, 0.21, -78, 22),
+    makeObstacleAt('cn-pylon-2', 'pylon', neonSpline.samples, 0.27, 82, 22),
+    makeObstacleAt('cn-pylon-3', 'pylon', neonSpline.samples, 0.77, -70, 22),
+    makeObstacleAt('cn-pylon-4', 'pylon', neonSpline.samples, 0.83, 76, 22),
   ],
   itemBoxes: [
-    ...buildItemBoxRow('cn-box-a', neonSpline.samples, 0.16, [-42, 0, 42]),
-    ...buildItemBoxRow('cn-box-b', neonSpline.samples, 0.45, [-42, 0, 42]),
-    ...buildItemBoxRow('cn-box-c', neonSpline.samples, 0.8, [-42, 0, 42]),
+    ...buildItemBoxRow('cn-box-a', neonSpline.samples, 0.14, [-102, -34, 34, 102]),
+    ...buildItemBoxRow('cn-box-b', neonSpline.samples, 0.43, [-94, -32, 32, 94]),
+    ...buildItemBoxRow('cn-box-c', neonSpline.samples, 0.61, [-94, -32, 32, 94]),
+    ...buildItemBoxRow('cn-box-d', neonSpline.samples, 0.85, [-98, -33, 33, 98]),
   ],
   structures: [
-    { id: 'cn-tunnel-1', kind: 'tunnel', startProgress: 0.48, endProgress: 0.55, label: 'Túnel Central' },
-    { id: 'cn-tunnel-2', kind: 'tunnel', startProgress: 0.91, endProgress: 0.96, label: 'Arco Meta' },
+    { id: 'cn-tunnel-1', kind: 'tunnel', startProgress: 0.47, endProgress: 0.54, label: 'Túnel Central' },
+    { id: 'cn-tunnel-2', kind: 'tunnel', startProgress: 0.94, endProgress: 0.98, label: 'Arco Meta' },
   ],
   zones: [],
   decor: generateTrackDecor(
     neonSpline.samples,
     [neonShortcut],
-    3200,
-    2200,
+    5800,
+    3800,
     ['building', 'billboard', 'lamp'],
-    86,
+    150,
     2048,
-    145,
+    200,
     ['#38BDF8', '#EC4899', '#A855F7', '#F59E0B'],
   ),
 };
 
-// ==================== CIRCUITO 3: MONTAÑA EXTREMA ====================
+// ==================== CIRCUITO 3: MONTAÑA EXTREMA (5800 x 3800) ====================
+// Trazado largo de alta montaña con tierra, puente del abismo, cuenca de arena, saltos y atajo de cornisa.
 const montanaWaypoints: TrackWaypoint[] = [
-  { x: 1050, y: 1830, halfWidth: 92, shoulderWidth: 34 }, // Base de montaña
-  { x: 2050, y: 1830, halfWidth: 92, shoulderWidth: 34 },
-  { x: 2730, y: 1680, halfWidth: 84, shoulderWidth: 30, surface: 'dirt' },
-  { x: 2840, y: 1200, halfWidth: 80, shoulderWidth: 28 },
-  { x: 2260, y: 1030, halfWidth: 78, shoulderWidth: 28, surface: 'dirt' }, // Zigzag alpino
-  { x: 2680, y: 580, halfWidth: 78, shoulderWidth: 28 },
-  { x: 2240, y: 310, halfWidth: 82, shoulderWidth: 28 }, // Cumbre rocosa
-  { x: 1700, y: 380, halfWidth: 82, shoulderWidth: 26, surface: 'wood' }, // Puente sobre abismo
-  { x: 1240, y: 650, halfWidth: 82, shoulderWidth: 32 },
-  { x: 820, y: 330, halfWidth: 80, shoulderWidth: 30 },
-  { x: 370, y: 490, halfWidth: 80, shoulderWidth: 32, surface: 'sand' }, // Cuenca arenosa
-  { x: 390, y: 980, halfWidth: 82, shoulderWidth: 32, surface: 'sand' },
-  { x: 810, y: 1280, halfWidth: 82, shoulderWidth: 32 },
-  { x: 430, y: 1660, halfWidth: 86, shoulderWidth: 34 },
+  { x: 1850, y: 3300, halfWidth: 202, shoulderWidth: 54 }, // Base de Montaña / Largada
+  { x: 3760, y: 3300, halfWidth: 202, shoulderWidth: 54 }, // Recta del Valle
+  { x: 4960, y: 3040, halfWidth: 186, shoulderWidth: 50, surface: 'dirt' },
+  { x: 5280, y: 2280, halfWidth: 176, shoulderWidth: 48 }, // Subida acantilado este
+  { x: 4400, y: 1960, halfWidth: 170, shoulderWidth: 48, surface: 'dirt' }, // Zigzag alpino
+  { x: 5180, y: 1340, halfWidth: 172, shoulderWidth: 48 },
+  { x: 4920, y: 540, halfWidth: 176, shoulderWidth: 48 }, // Cumbre norte
+  { x: 3940, y: 420, halfWidth: 180, shoulderWidth: 48 },
+  { x: 2940, y: 620, halfWidth: 176, shoulderWidth: 46, surface: 'wood' }, // Puente sobre abismo
+  { x: 2180, y: 1180, halfWidth: 176, shoulderWidth: 50 }, // Descenso al cráter
+  { x: 1420, y: 520, halfWidth: 176, shoulderWidth: 48 },
+  { x: 600, y: 680, halfWidth: 176, shoulderWidth: 50, surface: 'sand' }, // Cuenca arenosa
+  { x: 560, y: 1480, halfWidth: 180, shoulderWidth: 50, surface: 'sand' },
+  { x: 1380, y: 1940, halfWidth: 176, shoulderWidth: 50 }, // Curva Roca Roja
+  { x: 580, y: 2480, halfWidth: 178, shoulderWidth: 50 }, // Horquilla del barranco
+  { x: 820, y: 3180, halfWidth: 192, shoulderWidth: 52 },
 ];
 
-const montanaSpline = buildClosedSplineSamples(montanaWaypoints, 310);
+const montanaSpline = buildClosedSplineSamples(montanaWaypoints, 650);
 const montanaCheckpoints = buildCheckpoints(montanaSpline.samples, [
   0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875,
 ]);
 
-// Atajo Montaña Extrema: salto arriesgado por cornisa entre 0.51 y 0.61 (sector 4 -> 5)
-const montanaEntry = getSampleAtProgress(montanaSpline.samples, 0.51);
-const montanaExit = getSampleAtProgress(montanaSpline.samples, 0.61);
+// Atajo Montaña Extrema: cornisa aérea entre 0.258 y 0.362 (dentro sector 2 -> 3: 0.250..0.375)
+const montanaEntry = getSampleAtProgress(montanaSpline.samples, 0.258);
+const montanaExit = getSampleAtProgress(montanaSpline.samples, 0.362);
 const montanaShortcut: TrackShortcut = {
   id: 'montana-cornisa',
   name: 'Salto del Barranco',
-  entryProgress: 0.51,
-  exitProgress: 0.61,
-  sectorCheckpointIndex: 4,
+  entryProgress: 0.258,
+  exitProgress: 0.362,
+  sectorCheckpointIndex: 2,
   samples: buildOpenShortcutSamples(
     [
-      { x: montanaEntry.x, y: montanaEntry.y, halfWidth: 52, shoulderWidth: 20, surface: 'dirt' },
-      { x: 1320, y: 470, halfWidth: 46, shoulderWidth: 18, surface: 'dirt' },
-      { x: 1090, y: 430, halfWidth: 46, shoulderWidth: 18, surface: 'dirt' },
-      { x: montanaExit.x, y: montanaExit.y, halfWidth: 52, shoulderWidth: 20, surface: 'dirt' },
+      { x: montanaEntry.x, y: montanaEntry.y, halfWidth: 96, shoulderWidth: 34, surface: 'dirt' },
+      {
+        x: montanaEntry.x * 0.65 + montanaExit.x * 0.35 + 90,
+        y: montanaEntry.y * 0.65 + montanaExit.y * 0.35 + 15,
+        halfWidth: 88,
+        shoulderWidth: 30,
+        surface: 'dirt',
+      },
+      {
+        x: montanaEntry.x * 0.34 + montanaExit.x * 0.66 + 90,
+        y: montanaEntry.y * 0.34 + montanaExit.y * 0.66 - 15,
+        halfWidth: 88,
+        shoulderWidth: 30,
+        surface: 'dirt',
+      },
+      { x: montanaExit.x, y: montanaExit.y, halfWidth: 96, shoulderWidth: 34, surface: 'dirt' },
     ],
-    42,
-    0.51,
-    0.61,
+    58,
+    0.258,
+    0.362,
   ),
 };
 
 export const TRACK_MONTANA_EXTREMA: KartTrackDefinition = {
   id: 'montana-extrema',
   name: 'Montaña Extrema',
-  subtitle: 'Acantilados con barreras, túneles de roca, arena, rampas de salto y atajos arriesgados.',
+  subtitle: 'Cañones profundos, puente de madera, arena del cráter, rampas altas y saltos al límite.',
   difficultyLabel: 'Extrema',
   recommendedLaps: 3,
-  worldWidth: 3200,
-  worldHeight: 2200,
+  worldWidth: 5800,
+  worldHeight: 3800,
   totalLength: montanaSpline.totalLength,
   palette: {
     bgHex: '#1C1411',
@@ -783,57 +844,59 @@ export const TRACK_MONTANA_EXTREMA: KartTrackDefinition = {
   checkpoints: montanaCheckpoints,
   shortcuts: [montanaShortcut],
   boostPads: [
-    makePadAt('me-pad-1', montanaSpline.samples, 0.16, 0),
-    makePadAt('me-pad-2', montanaSpline.samples, 0.45, 0),
-    makePadAt('me-pad-3', montanaSpline.samples, 0.87, 18),
+    makePadAt('me-pad-1', montanaSpline.samples, 0.1, 0, 80, 128),
+    makePadAt('me-pad-2', montanaSpline.samples, 0.41, 0, 78, 124),
+    makePadAt('me-pad-3', montanaSpline.samples, 0.67, -48, 76, 122),
+    makePadAt('me-pad-4', montanaSpline.samples, 0.9, 44, 80, 128),
     {
       id: 'me-pad-short',
-      x: montanaShortcut.samples[22].x,
-      y: montanaShortcut.samples[22].y,
-      angle: Math.atan2(montanaShortcut.samples[22].ty, montanaShortcut.samples[22].tx),
-      width: 42,
-      length: 74,
+      x: montanaShortcut.samples[34].x,
+      y: montanaShortcut.samples[34].y,
+      angle: Math.atan2(montanaShortcut.samples[34].ty, montanaShortcut.samples[34].tx),
+      width: 72,
+      length: 118,
     },
   ],
   ramps: [
-    makeRampAt('me-ramp-1', montanaSpline.samples, 0.29, 0, 74, 70, 235),
-    makeRampAt('me-ramp-2', montanaSpline.samples, 0.72, 0, 74, 70, 235),
+    makeRampAt('me-ramp-1', montanaSpline.samples, 0.28, 0, 128, 102, 240),
+    makeRampAt('me-ramp-2', montanaSpline.samples, 0.72, 0, 128, 102, 240),
     {
       id: 'me-ramp-short',
-      x: montanaShortcut.samples[14].x,
-      y: montanaShortcut.samples[14].y,
-      angle: Math.atan2(montanaShortcut.samples[14].ty, montanaShortcut.samples[14].tx),
-      width: 58,
-      length: 62,
-      launchVz: 250,
+      x: montanaShortcut.samples[20].x,
+      y: montanaShortcut.samples[20].y,
+      angle: Math.atan2(montanaShortcut.samples[20].ty, montanaShortcut.samples[20].tx),
+      width: 96,
+      length: 90,
+      launchVz: 255,
     },
   ],
   obstacles: [
-    makeObstacleAt('me-rock-1', 'boulder', montanaSpline.samples, 0.24, 34, 22),
-    makeObstacleAt('me-rock-2', 'boulder', montanaSpline.samples, 0.39, -30, 22),
-    makeObstacleAt('me-rock-3', 'rock', montanaSpline.samples, 0.68, 30, 20),
-    makeObstacleAt('me-rock-4', 'boulder', montanaSpline.samples, 0.81, -28, 22),
+    makeObstacleAt('me-rock-1', 'boulder', montanaSpline.samples, 0.22, 82, 27),
+    makeObstacleAt('me-rock-2', 'boulder', montanaSpline.samples, 0.37, -78, 27),
+    makeObstacleAt('me-rock-3', 'rock', montanaSpline.samples, 0.64, 74, 25),
+    makeObstacleAt('me-rock-4', 'boulder', montanaSpline.samples, 0.81, -76, 27),
   ],
   itemBoxes: [
-    ...buildItemBoxRow('me-box-a', montanaSpline.samples, 0.13, [-42, 0, 42]),
-    ...buildItemBoxRow('me-box-b', montanaSpline.samples, 0.48, [-42, 0, 42]),
-    ...buildItemBoxRow('me-box-c', montanaSpline.samples, 0.78, [-42, 0, 42]),
+    ...buildItemBoxRow('me-box-a', montanaSpline.samples, 0.14, [-100, -34, 34, 100]),
+    ...buildItemBoxRow('me-box-b', montanaSpline.samples, 0.45, [-94, -32, 32, 94]),
+    ...buildItemBoxRow('me-box-c', montanaSpline.samples, 0.69, [-94, -32, 32, 94]),
+    ...buildItemBoxRow('me-box-d', montanaSpline.samples, 0.87, [-98, -33, 33, 98]),
   ],
   structures: [
-    { id: 'me-bridge-1', kind: 'bridge', startProgress: 0.43, endProgress: 0.5, label: 'Puente Abismo' },
-    { id: 'me-tunnel-1', kind: 'tunnel', startProgress: 0.84, endProgress: 0.91, label: 'Túnel Roca' },
+    { id: 'me-bridge-1', kind: 'bridge', startProgress: 0.43, endProgress: 0.49, label: 'Puente Abismo' },
+    { id: 'me-tunnel-1', kind: 'tunnel', startProgress: 0.89, endProgress: 0.94, label: 'Túnel Roca' },
   ],
   zones: [
-    { kind: 'chasm', x: 1520, y: 520, rx: 240, ry: 170, rotation: -0.3 },
-    { kind: 'chasm', x: 1460, y: 1200, rx: 340, ry: 220, rotation: 0.1 },
+    { kind: 'chasm', x: 2940, y: 1020, rx: 340, ry: 220, rotation: -0.15 },
+    { kind: 'chasm', x: 2780, y: 2150, rx: 620, ry: 360, rotation: 0.08 },
   ],
   decor: generateTrackDecor(
     montanaSpline.samples,
     [montanaShortcut],
-    3200,
-    2200,
+    5800,
+    3800,
     ['peak', 'pine', 'peak'],
-    82,
+    145,
     4096,
   ),
 };
