@@ -115,6 +115,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         if (kartsFrame) {
           socket.emit('karts:frame', kartsFrame);
         }
+        const geoPin = roomManager.getGeoPlayerPinForSocket(socket.id);
+        if (geoPin) {
+          socket.emit('geo:myPin', geoPin);
+        }
       } catch {
         callback({ ok: false, error: 'Ocurrió un error al intentar unirse a la sala.' });
       }
@@ -158,6 +162,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         const kartsFrame = roomManager.getKartsFrameForRoom(result.room.code);
         if (kartsFrame) {
           socket.emit('karts:frame', kartsFrame);
+        }
+        const geoPin = roomManager.getGeoPlayerPinForSocket(socket.id);
+        if (geoPin) {
+          socket.emit('geo:myPin', geoPin);
         }
       } catch {
         callback({
@@ -214,6 +222,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('room:state', result.room);
       io.to(result.room.code).emit('trivia:state', result.room.trivia);
       io.to(result.room.code).emit('karts:state', result.room.karts);
+      io.to(result.room.code).emit('geo:state', result.room.geo);
     });
 
     socket.on('host:returnToLobby', (callback) => {
@@ -226,6 +235,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       callback({ ok: true });
       io.to(result.room.code).emit('trivia:state', null);
       io.to(result.room.code).emit('karts:state', null);
+      io.to(result.room.code).emit('geo:state', null);
       io.to(result.room.code).emit('room:state', result.room);
     });
 
@@ -275,6 +285,46 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
 
     socket.on('karts:playAgain', (payload, callback) => {
       const result = roomManager.playKartAgain(socket.id, payload?.keepTrack ?? true);
+      callback(result);
+    });
+
+    socket.on('geo:updateConfig', (payload, callback) => {
+      const result = roomManager.updateGeoConfig(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('geo:startMatch', (callback) => {
+      const result = roomManager.startGeoMatch(socket.id);
+      callback(result);
+    });
+
+    socket.on('geo:placePin', (payload, callback) => {
+      const result = roomManager.placeGeoPin(
+        socket.id,
+        Number(payload?.roundIndex),
+        Number(payload?.lat),
+        Number(payload?.lon),
+      );
+      callback(result);
+    });
+
+    socket.on('geo:confirmAnswer', (payload, callback) => {
+      const result = roomManager.confirmGeoAnswer(
+        socket.id,
+        Number(payload?.roundIndex),
+        typeof payload?.lat === 'number' ? payload.lat : undefined,
+        typeof payload?.lon === 'number' ? payload.lon : undefined,
+      );
+      callback(result);
+    });
+
+    socket.on('geo:nextPhase', (callback) => {
+      const result = roomManager.nextGeoPhase(socket.id);
+      callback(result);
+    });
+
+    socket.on('geo:playAgain', (payload, callback) => {
+      const result = roomManager.playGeoAgain(socket.id, payload?.keepSettings ?? true);
       callback(result);
     });
 

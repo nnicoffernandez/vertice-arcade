@@ -5,6 +5,7 @@ import type {
 } from '../src/shared/controlSchemas.ts';
 import type { ReconnectErrorCode } from '../src/shared/events.ts';
 import { getGameById } from '../src/shared/gameRegistry.ts';
+import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from '../src/shared/geo/types.ts';
 import type {
   KartCharacterId,
   KartColorId,
@@ -27,6 +28,7 @@ import {
   type PlayerColorSlot,
   type RoomState,
 } from '../src/shared/types.ts';
+import { GeoMatchEngine, type GeoTimingOptions } from './geoEngine.ts';
 import { KartMatchEngine, type KartsTimingOptions } from './kartsEngine.ts';
 import { TriviaMatchEngine, type TriviaTimingOptions } from './triviaEngine.ts';
 
@@ -49,8 +51,10 @@ interface InternalRoom {
   activeGameId: string | null;
   activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
   usedTriviaQuestionIds: Set<string>;
+  usedGeoLocationIds: Set<string>;
   triviaEngine: TriviaMatchEngine | null;
   kartsEngine: KartMatchEngine | null;
+  geoEngine: GeoMatchEngine | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   controlSnapshots: Map<string, PlayerControlSnapshot>;
@@ -61,11 +65,13 @@ export interface RoomManagerOptions {
   tvGraceMs?: number;
   triviaTimings?: TriviaTimingOptions;
   kartsTimings?: KartsTimingOptions;
+  geoTimings?: GeoTimingOptions;
   onRoomUpdated?: (room: RoomState) => void;
   onControlSnapshotsUpdated?: (roomCode: string, snapshots: PlayerControlSnapshot[]) => void;
   onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
   onKartsStateUpdated?: (roomCode: string, karts: KartPublicState | null) => void;
   onKartsFrameUpdated?: (roomCode: string, frame: KartFrameState) => void;
+  onGeoStateUpdated?: (roomCode: string, geo: GeoPublicState | null) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
@@ -79,6 +85,7 @@ export class RoomManager {
   private readonly tvGraceMs: number;
   private readonly triviaTimings?: TriviaTimingOptions;
   private readonly kartsTimings?: KartsTimingOptions;
+  private readonly geoTimings?: GeoTimingOptions;
   private readonly onRoomUpdated?: (room: RoomState) => void;
   private readonly onControlSnapshotsUpdated?: (
     roomCode: string,
@@ -87,6 +94,7 @@ export class RoomManager {
   private readonly onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
   private readonly onKartsStateUpdated?: (roomCode: string, karts: KartPublicState | null) => void;
   private readonly onKartsFrameUpdated?: (roomCode: string, frame: KartFrameState) => void;
+  private readonly onGeoStateUpdated?: (roomCode: string, geo: GeoPublicState | null) => void;
   private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
   constructor(options: RoomManagerOptions = {}) {
@@ -94,11 +102,13 @@ export class RoomManager {
     this.tvGraceMs = options.tvGraceMs ?? DEFAULT_TV_GRACE_MS;
     this.triviaTimings = options.triviaTimings;
     this.kartsTimings = options.kartsTimings;
+    this.geoTimings = options.geoTimings;
     this.onRoomUpdated = options.onRoomUpdated;
     this.onControlSnapshotsUpdated = options.onControlSnapshotsUpdated;
     this.onTriviaStateUpdated = options.onTriviaStateUpdated;
     this.onKartsStateUpdated = options.onKartsStateUpdated;
     this.onKartsFrameUpdated = options.onKartsFrameUpdated;
+    this.onGeoStateUpdated = options.onGeoStateUpdated;
     this.onRoomExpired = options.onRoomExpired;
   }
 
@@ -125,8 +135,10 @@ export class RoomManager {
       activeGameId: null,
       activeControlTestLayout: null,
       usedTriviaQuestionIds: new Set(),
+      usedGeoLocationIds: new Set(),
       triviaEngine: null,
       kartsEngine: null,
+      geoEngine: null,
       players: [],
       playerDisconnectTimers: new Map(),
       controlSnapshots: new Map(),
@@ -257,6 +269,7 @@ export class RoomManager {
         });
         room.triviaEngine?.syncPlayers(room.players);
         room.kartsEngine?.syncPlayers(room.players);
+        room.geoEngine?.syncPlayers(room.players);
 
         return {
           ok: true,
@@ -318,6 +331,7 @@ export class RoomManager {
     this.socketToRoom.set(socketId, { code, role: 'PLAYER', playerId: player.id });
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -416,6 +430,7 @@ export class RoomManager {
     }
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -444,6 +459,7 @@ export class RoomManager {
     player.nickname = validation.nickname;
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
     return {
       ok: true,
       room: this.toPublicRoomState(room),
@@ -478,6 +494,7 @@ export class RoomManager {
     player.emblem = chosenColor.emblem;
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -536,6 +553,8 @@ export class RoomManager {
     room.triviaEngine = null;
     room.kartsEngine?.dispose();
     room.kartsEngine = null;
+    room.geoEngine?.dispose();
+    room.geoEngine = null;
     room.activeControlTestLayout = null;
     room.controlSnapshots.clear();
     room.selectedGameId = game.id;
@@ -591,6 +610,28 @@ export class RoomManager {
           this.onKartsFrameUpdated?.(room.code, frame);
         },
       });
+    } else if (game.id === 'vertice-geo') {
+      room.geoEngine = new GeoMatchEngine({
+        players: room.players,
+        usedLocationIds: room.usedGeoLocationIds,
+        timings: this.geoTimings,
+        onStateChanged: (geoState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-geo') {
+            return;
+          }
+          room.status = geoState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
+          this.onGeoStateUpdated?.(room.code, geoState);
+          if (geoState.phase === 'PODIUM') {
+            for (const p of room.players) {
+              const standing = geoState.standings.find((s) => s.playerId === p.id);
+              if (standing) {
+                p.score = standing.score;
+              }
+            }
+            this.onRoomUpdated?.(this.toPublicRoomState(room));
+          }
+        },
+      });
     }
 
     return {
@@ -610,6 +651,8 @@ export class RoomManager {
     room.triviaEngine = null;
     room.kartsEngine?.dispose();
     room.kartsEngine = null;
+    room.geoEngine?.dispose();
+    room.geoEngine = null;
     room.activeGameId = null;
     room.status = 'LOBBY';
 
@@ -749,6 +792,98 @@ export class RoomManager {
     return room?.kartsEngine ? room.kartsEngine.getFrameState() : null;
   }
 
+  updateGeoConfig(
+    socketId: string,
+    partial: Partial<GeoConfig>,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-geo' || !auth.room.geoEngine) {
+      return { ok: false, error: 'La partida de Vértice Geo no está abierta.' };
+    }
+    return auth.room.geoEngine.updateConfig(partial);
+  }
+
+  startGeoMatch(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-geo' || !auth.room.geoEngine) {
+      return { ok: false, error: 'La partida de Vértice Geo no está abierta.' };
+    }
+    return auth.room.geoEngine.startMatch();
+  }
+
+  placeGeoPin(
+    socketId: string,
+    roundIndex: number,
+    lat: number,
+    lon: number,
+  ): { ok: true; pin: GeoPlayerPinState } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-geo' || !room.geoEngine) {
+      return { ok: false, error: 'No hay ninguna ronda de Vértice Geo activa.' };
+    }
+    return room.geoEngine.placePin(player.id, roundIndex, lat, lon);
+  }
+
+  confirmGeoAnswer(
+    socketId: string,
+    roundIndex: number,
+    lat?: number,
+    lon?: number,
+  ): { ok: true; pin: GeoPlayerPinState } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-geo' || !room.geoEngine) {
+      return { ok: false, error: 'No hay ninguna ronda de Vértice Geo activa.' };
+    }
+    return room.geoEngine.confirmAnswer(player.id, roundIndex, lat, lon);
+  }
+
+  nextGeoPhase(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-geo' || !auth.room.geoEngine) {
+      return { ok: false, error: 'La partida de Vértice Geo no está abierta.' };
+    }
+    return auth.room.geoEngine.nextPhaseByHost();
+  }
+
+  playGeoAgain(
+    socketId: string,
+    keepSettings = true,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-geo' || !auth.room.geoEngine) {
+      return { ok: false, error: 'La partida de Vértice Geo no está abierta.' };
+    }
+    return auth.room.geoEngine.playAgain(keepSettings);
+  }
+
+  getGeoPlayerPinForSocket(socketId: string): GeoPlayerPinState | null {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok || context.room.activeGameId !== 'vertice-geo' || !context.room.geoEngine) {
+      return null;
+    }
+    return context.room.geoEngine.getPlayerPin(context.player.id);
+  }
+
   transferHost(
     socketId: string,
     targetPlayerId: string,
@@ -820,6 +955,7 @@ export class RoomManager {
     }
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -1082,6 +1218,7 @@ export class RoomManager {
       }
       currentRoom.triviaEngine?.syncPlayers(currentRoom.players);
       currentRoom.kartsEngine?.syncPlayers(currentRoom.players);
+      currentRoom.geoEngine?.syncPlayers(currentRoom.players);
 
       this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
       if (removedSnapshot) {
@@ -1095,6 +1232,7 @@ export class RoomManager {
     room.playerDisconnectTimers.set(player.id, timer);
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
 
     return { updatedRoom: this.toPublicRoomState(room) };
   }
@@ -1146,6 +1284,7 @@ export class RoomManager {
     }
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
 
     return {
       updatedRoom: this.toPublicRoomState(room),
@@ -1166,6 +1305,8 @@ export class RoomManager {
       room.triviaEngine = null;
       room.kartsEngine?.dispose();
       room.kartsEngine = null;
+      room.geoEngine?.dispose();
+      room.geoEngine = null;
       if (room.tvDisconnectTimer) {
         clearTimeout(room.tvDisconnectTimer);
       }
@@ -1183,6 +1324,8 @@ export class RoomManager {
     room.triviaEngine = null;
     room.kartsEngine?.dispose();
     room.kartsEngine = null;
+    room.geoEngine?.dispose();
+    room.geoEngine = null;
     if (room.tvDisconnectTimer) {
       clearTimeout(room.tvDisconnectTimer);
       room.tvDisconnectTimer = null;
@@ -1367,6 +1510,7 @@ export class RoomManager {
       activeControlTestLayout: room.activeControlTestLayout,
       trivia: room.triviaEngine ? room.triviaEngine.getPublicState() : null,
       karts: room.kartsEngine ? room.kartsEngine.getPublicState() : null,
+      geo: room.geoEngine ? room.geoEngine.getPublicState() : null,
       tvConnected: room.tvConnected,
       locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,

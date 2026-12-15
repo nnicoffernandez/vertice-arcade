@@ -82,6 +82,7 @@ export const PLAYER_COLORS: readonly PlayerColorSlot[] = [
   },
 ] as const;
 
+import type { GeoPublicState } from './geo/types.ts';
 import type { KartPublicState } from './karts/types.ts';
 import type { TriviaPublicState } from './triviaTypes.ts';
 
@@ -110,6 +111,7 @@ export interface RoomState {
   activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
   trivia: TriviaPublicState | null;
   karts: KartPublicState | null;
+  geo: GeoPublicState | null;
   tvConnected: boolean;
   locked: boolean;
   players: Player[];
@@ -119,6 +121,7 @@ export interface RoomState {
 export type GameGenre =
   | 'carreras'
   | 'trivia'
+  | 'geografia'
   | 'combates'
   | 'reflejos'
   | 'fiesta'

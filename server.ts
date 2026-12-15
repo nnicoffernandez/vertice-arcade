@@ -44,6 +44,9 @@ async function startServer(): Promise<void> {
     onKartsFrameUpdated: (roomCode, frame) => {
       io.to(roomCode).emit('karts:frame', frame);
     },
+    onGeoStateUpdated: (roomCode, geo) => {
+      io.to(roomCode).emit('geo:state', geo);
+    },
     onRoomExpired: (closedCode, playerSocketIds) => {
       for (const targetId of playerSocketIds) {
         const targetSocket = io.sockets.sockets.get(targetId);

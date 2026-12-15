@@ -40,6 +40,22 @@ export const GAME_REGISTRY: readonly GameCatalogItem[] = [
     controlSummary: 'Cuatro tarjetas de respuesta táctiles con bloqueo inmediato y puntaje por rapidez.',
     availability: 'PLAYABLE',
   },
+  {
+    id: 'vertice-geo',
+    title: 'Vértice Geo',
+    genre: 'geografia',
+    genreLabel: 'Geografía Interactiva',
+    description:
+      'Localizá ciudades y países reales sobre un mapa político interactivo con zoom táctil, fronteras precisas y podio competitivo.',
+    minPlayers: 1,
+    maxPlayers: 8,
+    durationLabel: '4–10 min por partida',
+    coverImage: '/src/assets/images/game_cover_geo_1797342622610.jpg',
+    accentHex: '#10B981',
+    controlLayout: 'TRIVIA_OPTIONS',
+    controlSummary: 'Mapa político interactivo táctil con desplazamiento, zoom con pellizco, marcador móvil y confirmación.',
+    availability: 'PLAYABLE',
+  },
 ];
 
 export function getGameCatalog(): readonly GameCatalogItem[] {

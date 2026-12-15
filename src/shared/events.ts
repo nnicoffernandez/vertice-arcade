@@ -2,6 +2,7 @@ import type {
   ControlInputPayload,
   PlayerControlSnapshot,
 } from './controlSchemas.ts';
+import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from './geo/types.ts';
 import type {
   KartCharacterId,
   KartColorId,
@@ -126,6 +127,28 @@ export interface ClientToServerEvents {
     payload: { keepTrack?: boolean },
     callback: (result: ActionResult) => void,
   ) => void;
+  'geo:updateConfig': (
+    payload: Partial<GeoConfig>,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'geo:startMatch': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'geo:placePin': (
+    payload: { roundIndex: number; lat: number; lon: number },
+    callback: (result: ActionResult<{ pin: GeoPlayerPinState }>) => void,
+  ) => void;
+  'geo:confirmAnswer': (
+    payload: { roundIndex: number; lat?: number; lon?: number },
+    callback: (result: ActionResult<{ pin: GeoPlayerPinState }>) => void,
+  ) => void;
+  'geo:nextPhase': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'geo:playAgain': (
+    payload: { keepSettings?: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -138,4 +161,6 @@ export interface ServerToClientEvents {
   'trivia:state': (trivia: TriviaPublicState | null) => void;
   'karts:state': (karts: KartPublicState | null) => void;
   'karts:frame': (frame: KartFrameState) => void;
+  'geo:state': (geo: GeoPublicState | null) => void;
+  'geo:myPin': (pin: GeoPlayerPinState | null) => void;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
+import { GeoGameController } from './components/controllers/GeoGameController.tsx';
 import { KartsGameController } from './components/controllers/KartsGameController.tsx';
 import { TriviaGameController } from './components/controllers/TriviaGameController.tsx';
 import {
@@ -17,6 +18,7 @@ import {
   type ControlInputPayload,
   type PlayerControlSnapshot,
 } from './shared/controlSchemas.ts';
+import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from './shared/geo/types.ts';
 import type {
   KartCharacterId,
   KartColorId,
@@ -27,6 +29,7 @@ import type {
 } from './shared/karts/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
+import { GeoTvView } from './views/GeoTvView.tsx';
 import { HomeView } from './views/HomeView.tsx';
 import { HostLobbyView } from './views/HostLobbyView.tsx';
 import { KartsTvView } from './views/KartsTvView.tsx';
@@ -76,6 +79,7 @@ export default function App() {
   const [isRecoveringSession, setIsRecoveringSession] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [controlSnapshots, setControlSnapshots] = useState<PlayerControlSnapshot[]>([]);
+  const [recoveredGeoPin, setRecoveredGeoPin] = useState<GeoPlayerPinState | null>(null);
   const socketStatus = useSocketStatus();
 
   const viewRef = useRef<AppView>(view);
@@ -238,10 +242,22 @@ export default function App() {
       }
     };
 
+    const handleGeoState = (geo: GeoPublicState | null) => {
+      if (!geo || geo.phase !== 'GUESSING') {
+        setRecoveredGeoPin(null);
+      }
+      setRoom((prev) => (prev ? { ...prev, geo } : prev));
+    };
+
+    const handleGeoMyPin = (pin: GeoPlayerPinState | null) => {
+      setRecoveredGeoPin(pin);
+    };
+
     const handleRoomClosed = (payload: { reason: string }) => {
       clearPlayerSession(true);
       clearTvSession();
       latestKartsFrameRef.current = null;
+      setRecoveredGeoPin(null);
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -252,6 +268,7 @@ export default function App() {
     const handleRoomKicked = (payload: { reason: string }) => {
       clearPlayerSession(true);
       latestKartsFrameRef.current = null;
+      setRecoveredGeoPin(null);
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -263,6 +280,7 @@ export default function App() {
       clearPlayerSession(false);
       clearTvSession();
       latestKartsFrameRef.current = null;
+      setRecoveredGeoPin(null);
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -276,6 +294,8 @@ export default function App() {
     socket.on('trivia:state', handleTriviaState);
     socket.on('karts:state', handleKartsState);
     socket.on('karts:frame', handleKartsFrame);
+    socket.on('geo:state', handleGeoState);
+    socket.on('geo:myPin', handleGeoMyPin);
     socket.on('room:closed', handleRoomClosed);
     socket.on('room:kicked', handleRoomKicked);
     socket.on('session:replaced', handleSessionReplaced);
@@ -291,6 +311,8 @@ export default function App() {
       socket.off('trivia:state', handleTriviaState);
       socket.off('karts:state', handleKartsState);
       socket.off('karts:frame', handleKartsFrame);
+      socket.off('geo:state', handleGeoState);
+      socket.off('geo:myPin', handleGeoMyPin);
       socket.off('room:closed', handleRoomClosed);
       socket.off('room:kicked', handleRoomKicked);
       socket.off('session:replaced', handleSessionReplaced);
@@ -617,6 +639,72 @@ export default function App() {
     });
   };
 
+  const handleUpdateGeoConfig = (partial: Partial<GeoConfig>) => {
+    const socket = getSocket();
+    socket.emit('geo:updateConfig', partial, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleStartGeoMatch = () => {
+    const socket = getSocket();
+    socket.emit('geo:startMatch', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleNextGeoPhase = () => {
+    const socket = getSocket();
+    socket.emit('geo:nextPhase', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handlePlayGeoAgain = (keepSettings: boolean) => {
+    const socket = getSocket();
+    socket.emit('geo:playAgain', { keepSettings }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handlePlaceGeoPin = (roundIndex: number, lat: number, lon: number) => {
+    const socket = getSocket();
+    socket.emit('geo:placePin', { roundIndex, lat, lon }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleConfirmGeoAnswer = (roundIndex: number, lat?: number, lon?: number) => {
+    const socket = getSocket();
+    socket.emit('geo:confirmAnswer', { roundIndex, lat, lon }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
   if (isMultiTestLab) {
     return (
       <LocalMultiTestView
@@ -664,6 +752,21 @@ export default function App() {
           onUpdateConfig={handleUpdateKartConfig}
           onStartRace={handleStartKartRace}
           onPlayAgain={handlePlayKartAgain}
+          onReturnToLobby={handleReturnToLobby}
+        />
+      );
+    }
+
+    if (room.activeGameId === 'vertice-geo' && room.geo) {
+      return (
+        <GeoTvView
+          room={room}
+          geo={room.geo}
+          actionError={errorMessage}
+          onUpdateConfig={handleUpdateGeoConfig}
+          onStartMatch={handleStartGeoMatch}
+          onNextPhase={handleNextGeoPhase}
+          onPlayAgain={handlePlayGeoAgain}
           onReturnToLobby={handleReturnToLobby}
         />
       );
@@ -721,6 +824,26 @@ export default function App() {
             onPlayAgain={handlePlayKartAgain}
             onReturnToLobby={handleReturnToLobby}
             onSendInput={handleSendControlInput}
+          />
+        );
+      }
+
+      if (room.activeGameId === 'vertice-geo' && room.geo) {
+        return (
+          <GeoGameController
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            geo={room.geo}
+            recoveredPin={recoveredGeoPin}
+            isConnected={socketStatus === 'connected'}
+            actionError={errorMessage}
+            onUpdateConfig={handleUpdateGeoConfig}
+            onStartMatch={handleStartGeoMatch}
+            onNextPhase={handleNextGeoPhase}
+            onPlayAgain={handlePlayGeoAgain}
+            onReturnToLobby={handleReturnToLobby}
+            onPlacePin={handlePlaceGeoPin}
+            onConfirmAnswer={handleConfirmGeoAnswer}
           />
         );
       }
