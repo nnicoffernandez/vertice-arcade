@@ -2,6 +2,19 @@ import type {
   ControlInputPayload,
   PlayerControlSnapshot,
 } from './controlSchemas.ts';
+import type {
+  DrawCanvasActionPayload,
+  DrawCanvasSyncPayload,
+  DrawConfig,
+  DrawPrivateState,
+  DrawPublicState,
+  DrawStrokeAppendBroadcast,
+  DrawStrokeAppendPayload,
+  DrawStrokeEndBroadcast,
+  DrawStrokeEndPayload,
+  DrawStrokeStartBroadcast,
+  DrawStrokeStartPayload,
+} from './draw/types.ts';
 import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from './geo/types.ts';
 import type {
   KartCharacterId,
@@ -149,6 +162,43 @@ export interface ClientToServerEvents {
     payload: { keepSettings?: boolean },
     callback: (result: ActionResult) => void,
   ) => void;
+  'draw:updateConfig': (
+    payload: Partial<DrawConfig>,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'draw:startMatch': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'draw:chooseWord': (
+    payload: { roundIndex: number; wordId: string },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'draw:submitGuess': (
+    payload: { roundIndex: number; guess: string },
+    callback: (result: ActionResult<{ accepted?: boolean }>) => void,
+  ) => void;
+  'draw:strokeStart': (payload: DrawStrokeStartPayload) => void;
+  'draw:strokeAppend': (payload: DrawStrokeAppendPayload) => void;
+  'draw:strokeEnd': (payload: DrawStrokeEndPayload) => void;
+  'draw:undo': (
+    payload: DrawCanvasActionPayload,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'draw:redo': (
+    payload: DrawCanvasActionPayload,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'draw:clear': (
+    payload: DrawCanvasActionPayload,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'draw:nextPhase': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'draw:playAgain': (
+    payload: { keepSettings?: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
 }
 
 export interface ServerToClientEvents {
@@ -163,4 +213,10 @@ export interface ServerToClientEvents {
   'karts:frame': (frame: KartFrameState) => void;
   'geo:state': (geo: GeoPublicState | null) => void;
   'geo:myPin': (pin: GeoPlayerPinState | null) => void;
+  'draw:state': (draw: DrawPublicState | null) => void;
+  'draw:privateState': (privateState: DrawPrivateState | null) => void;
+  'draw:canvasSync': (sync: DrawCanvasSyncPayload) => void;
+  'draw:strokeStart': (payload: DrawStrokeStartBroadcast) => void;
+  'draw:strokeAppend': (payload: DrawStrokeAppendBroadcast) => void;
+  'draw:strokeEnd': (payload: DrawStrokeEndBroadcast) => void;
 }

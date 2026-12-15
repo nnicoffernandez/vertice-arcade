@@ -293,10 +293,13 @@ export function MobileLobbyView({
               {selectedGame && selectedGame.availability === 'PLAYABLE' && (
                 <button
                   type="button"
+                  disabled={room.players.length < selectedGame.minPlayers}
                   onClick={() => onStartGame(selectedGame.id)}
-                  className="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-[#090B10] cursor-pointer"
+                  className="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-[#090B10] disabled:bg-white/10 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  Abrir {selectedGame.title} en la sala
+                  {room.players.length < selectedGame.minPlayers
+                    ? `Mínimo ${selectedGame.minPlayers} jugadores para ${selectedGame.title} (${room.players.length}/${selectedGame.minPlayers})`
+                    : `Abrir ${selectedGame.title} en la sala`}
                 </button>
               )}
 

@@ -5,6 +5,18 @@ import type {
 } from '../src/shared/controlSchemas.ts';
 import type { ReconnectErrorCode } from '../src/shared/events.ts';
 import { getGameById } from '../src/shared/gameRegistry.ts';
+import type {
+  DrawCanvasSyncPayload,
+  DrawConfig,
+  DrawPrivateState,
+  DrawPublicState,
+  DrawStrokeAppendBroadcast,
+  DrawStrokeAppendPayload,
+  DrawStrokeEndBroadcast,
+  DrawStrokeEndPayload,
+  DrawStrokeStartBroadcast,
+  DrawStrokeStartPayload,
+} from '../src/shared/draw/types.ts';
 import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from '../src/shared/geo/types.ts';
 import type {
   KartCharacterId,
@@ -28,6 +40,7 @@ import {
   type PlayerColorSlot,
   type RoomState,
 } from '../src/shared/types.ts';
+import { DrawMatchEngine, type DrawTimingOptions } from './drawEngine.ts';
 import { GeoMatchEngine, type GeoTimingOptions } from './geoEngine.ts';
 import { KartMatchEngine, type KartsTimingOptions } from './kartsEngine.ts';
 import { TriviaMatchEngine, type TriviaTimingOptions } from './triviaEngine.ts';
@@ -52,9 +65,11 @@ interface InternalRoom {
   activeControlTestLayout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null;
   usedTriviaQuestionIds: Set<string>;
   usedGeoLocationIds: Set<string>;
+  usedDrawWordIds: Set<string>;
   triviaEngine: TriviaMatchEngine | null;
   kartsEngine: KartMatchEngine | null;
   geoEngine: GeoMatchEngine | null;
+  drawEngine: DrawMatchEngine | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   controlSnapshots: Map<string, PlayerControlSnapshot>;
@@ -66,12 +81,19 @@ export interface RoomManagerOptions {
   triviaTimings?: TriviaTimingOptions;
   kartsTimings?: KartsTimingOptions;
   geoTimings?: GeoTimingOptions;
+  drawTimings?: DrawTimingOptions;
   onRoomUpdated?: (room: RoomState) => void;
   onControlSnapshotsUpdated?: (roomCode: string, snapshots: PlayerControlSnapshot[]) => void;
   onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
   onKartsStateUpdated?: (roomCode: string, karts: KartPublicState | null) => void;
   onKartsFrameUpdated?: (roomCode: string, frame: KartFrameState) => void;
   onGeoStateUpdated?: (roomCode: string, geo: GeoPublicState | null) => void;
+  onDrawStateUpdated?: (roomCode: string, draw: DrawPublicState | null) => void;
+  onDrawPrivateStateUpdated?: (socketId: string, privateState: DrawPrivateState | null) => void;
+  onDrawCanvasSync?: (roomCode: string, sync: DrawCanvasSyncPayload) => void;
+  onDrawStrokeStart?: (roomCode: string, payload: DrawStrokeStartBroadcast) => void;
+  onDrawStrokeAppend?: (roomCode: string, payload: DrawStrokeAppendBroadcast) => void;
+  onDrawStrokeEnd?: (roomCode: string, payload: DrawStrokeEndBroadcast) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
@@ -86,6 +108,7 @@ export class RoomManager {
   private readonly triviaTimings?: TriviaTimingOptions;
   private readonly kartsTimings?: KartsTimingOptions;
   private readonly geoTimings?: GeoTimingOptions;
+  private readonly drawTimings?: DrawTimingOptions;
   private readonly onRoomUpdated?: (room: RoomState) => void;
   private readonly onControlSnapshotsUpdated?: (
     roomCode: string,
@@ -95,6 +118,18 @@ export class RoomManager {
   private readonly onKartsStateUpdated?: (roomCode: string, karts: KartPublicState | null) => void;
   private readonly onKartsFrameUpdated?: (roomCode: string, frame: KartFrameState) => void;
   private readonly onGeoStateUpdated?: (roomCode: string, geo: GeoPublicState | null) => void;
+  private readonly onDrawStateUpdated?: (roomCode: string, draw: DrawPublicState | null) => void;
+  private readonly onDrawPrivateStateUpdated?: (
+    socketId: string,
+    privateState: DrawPrivateState | null,
+  ) => void;
+  private readonly onDrawCanvasSync?: (roomCode: string, sync: DrawCanvasSyncPayload) => void;
+  private readonly onDrawStrokeStart?: (roomCode: string, payload: DrawStrokeStartBroadcast) => void;
+  private readonly onDrawStrokeAppend?: (
+    roomCode: string,
+    payload: DrawStrokeAppendBroadcast,
+  ) => void;
+  private readonly onDrawStrokeEnd?: (roomCode: string, payload: DrawStrokeEndBroadcast) => void;
   private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
   constructor(options: RoomManagerOptions = {}) {
@@ -103,12 +138,19 @@ export class RoomManager {
     this.triviaTimings = options.triviaTimings;
     this.kartsTimings = options.kartsTimings;
     this.geoTimings = options.geoTimings;
+    this.drawTimings = options.drawTimings;
     this.onRoomUpdated = options.onRoomUpdated;
     this.onControlSnapshotsUpdated = options.onControlSnapshotsUpdated;
     this.onTriviaStateUpdated = options.onTriviaStateUpdated;
     this.onKartsStateUpdated = options.onKartsStateUpdated;
     this.onKartsFrameUpdated = options.onKartsFrameUpdated;
     this.onGeoStateUpdated = options.onGeoStateUpdated;
+    this.onDrawStateUpdated = options.onDrawStateUpdated;
+    this.onDrawPrivateStateUpdated = options.onDrawPrivateStateUpdated;
+    this.onDrawCanvasSync = options.onDrawCanvasSync;
+    this.onDrawStrokeStart = options.onDrawStrokeStart;
+    this.onDrawStrokeAppend = options.onDrawStrokeAppend;
+    this.onDrawStrokeEnd = options.onDrawStrokeEnd;
     this.onRoomExpired = options.onRoomExpired;
   }
 
@@ -136,9 +178,11 @@ export class RoomManager {
       activeControlTestLayout: null,
       usedTriviaQuestionIds: new Set(),
       usedGeoLocationIds: new Set(),
+      usedDrawWordIds: new Set(),
       triviaEngine: null,
       kartsEngine: null,
       geoEngine: null,
+      drawEngine: null,
       players: [],
       playerDisconnectTimers: new Map(),
       controlSnapshots: new Map(),
@@ -270,6 +314,7 @@ export class RoomManager {
         room.triviaEngine?.syncPlayers(room.players);
         room.kartsEngine?.syncPlayers(room.players);
         room.geoEngine?.syncPlayers(room.players);
+        room.drawEngine?.syncPlayers(room.players);
 
         return {
           ok: true,
@@ -332,6 +377,7 @@ export class RoomManager {
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -431,6 +477,7 @@ export class RoomManager {
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -460,6 +507,7 @@ export class RoomManager {
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
     return {
       ok: true,
       room: this.toPublicRoomState(room),
@@ -495,6 +543,7 @@ export class RoomManager {
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -555,6 +604,8 @@ export class RoomManager {
     room.kartsEngine = null;
     room.geoEngine?.dispose();
     room.geoEngine = null;
+    room.drawEngine?.dispose();
+    room.drawEngine = null;
     room.activeControlTestLayout = null;
     room.controlSnapshots.clear();
     room.selectedGameId = game.id;
@@ -632,6 +683,61 @@ export class RoomManager {
           }
         },
       });
+    } else if (game.id === 'vertice-draw') {
+      room.drawEngine = new DrawMatchEngine({
+        players: room.players,
+        usedWordIds: room.usedDrawWordIds,
+        timings: this.drawTimings,
+        onStateChanged: (drawState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-draw') {
+            return;
+          }
+          room.status = drawState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
+          this.onDrawStateUpdated?.(room.code, drawState);
+          if (drawState.phase === 'PODIUM') {
+            for (const p of room.players) {
+              const standing = drawState.standings.find((s) => s.playerId === p.id);
+              if (standing) {
+                p.score = standing.score;
+              }
+            }
+            this.onRoomUpdated?.(this.toPublicRoomState(room));
+          }
+        },
+        onPrivateStateChanged: (playerId, privateState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-draw') {
+            return;
+          }
+          const target = room.players.find((p) => p.id === playerId && p.connected);
+          if (target?.socketId) {
+            this.onDrawPrivateStateUpdated?.(target.socketId, privateState);
+          }
+        },
+        onCanvasSync: (sync) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-draw') {
+            return;
+          }
+          this.onDrawCanvasSync?.(room.code, sync);
+        },
+        onStrokeStartBroadcast: (payload) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-draw') {
+            return;
+          }
+          this.onDrawStrokeStart?.(room.code, payload);
+        },
+        onStrokeAppendBroadcast: (payload) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-draw') {
+            return;
+          }
+          this.onDrawStrokeAppend?.(room.code, payload);
+        },
+        onStrokeEndBroadcast: (payload) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-draw') {
+            return;
+          }
+          this.onDrawStrokeEnd?.(room.code, payload);
+        },
+      });
     }
 
     return {
@@ -653,6 +759,8 @@ export class RoomManager {
     room.kartsEngine = null;
     room.geoEngine?.dispose();
     room.geoEngine = null;
+    room.drawEngine?.dispose();
+    room.drawEngine = null;
     room.activeGameId = null;
     room.status = 'LOBBY';
 
@@ -884,6 +992,188 @@ export class RoomManager {
     return context.room.geoEngine.getPlayerPin(context.player.id);
   }
 
+  updateDrawConfig(
+    socketId: string,
+    partial: Partial<DrawConfig>,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-draw' || !auth.room.drawEngine) {
+      return { ok: false, error: 'La partida de Vértice Draw no está abierta.' };
+    }
+    return auth.room.drawEngine.updateConfig(partial);
+  }
+
+  startDrawMatch(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-draw' || !auth.room.drawEngine) {
+      return { ok: false, error: 'La partida de Vértice Draw no está abierta.' };
+    }
+    return auth.room.drawEngine.startMatch();
+  }
+
+  chooseDrawWord(
+    socketId: string,
+    roundIndex: number,
+    wordId: string,
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ninguna partida de Vértice Draw activa.' };
+    }
+    return room.drawEngine.chooseWord(player.id, roundIndex, wordId);
+  }
+
+  submitDrawGuess(
+    socketId: string,
+    roundIndex: number,
+    guess: string,
+  ): { ok: true; accepted: boolean } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ninguna ronda de Vértice Draw activa.' };
+    }
+    return room.drawEngine.submitGuess(player.id, roundIndex, guess);
+  }
+
+  handleDrawStrokeStart(
+    socketId: string,
+    payload: DrawStrokeStartPayload,
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ningún lienzo activo.' };
+    }
+    return room.drawEngine.handleStrokeStart(player.id, payload);
+  }
+
+  handleDrawStrokeAppend(
+    socketId: string,
+    payload: DrawStrokeAppendPayload,
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ningún lienzo activo.' };
+    }
+    return room.drawEngine.handleStrokeAppend(player.id, payload);
+  }
+
+  handleDrawStrokeEnd(
+    socketId: string,
+    payload: DrawStrokeEndPayload,
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ningún lienzo activo.' };
+    }
+    return room.drawEngine.handleStrokeEnd(player.id, payload);
+  }
+
+  handleDrawUndo(socketId: string, roundIndex: number): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ningún lienzo activo.' };
+    }
+    return room.drawEngine.handleUndo(player.id, roundIndex);
+  }
+
+  handleDrawRedo(socketId: string, roundIndex: number): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ningún lienzo activo.' };
+    }
+    return room.drawEngine.handleRedo(player.id, roundIndex);
+  }
+
+  handleDrawClear(
+    socketId: string,
+    roundIndex: number,
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return { ok: false, error: 'No hay ningún lienzo activo.' };
+    }
+    return room.drawEngine.handleClear(player.id, roundIndex);
+  }
+
+  nextDrawPhase(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-draw' || !auth.room.drawEngine) {
+      return { ok: false, error: 'La partida de Vértice Draw no está abierta.' };
+    }
+    return auth.room.drawEngine.nextPhaseByHost();
+  }
+
+  playDrawAgain(
+    socketId: string,
+    keepSettings = true,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-draw' || !auth.room.drawEngine) {
+      return { ok: false, error: 'La partida de Vértice Draw no está abierta.' };
+    }
+    return auth.room.drawEngine.playAgain(keepSettings);
+  }
+
+  getDrawPrivateStateForSocket(socketId: string): DrawPrivateState | null {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok || context.room.activeGameId !== 'vertice-draw' || !context.room.drawEngine) {
+      return null;
+    }
+    return context.room.drawEngine.getPrivateStateForPlayer(context.player.id);
+  }
+
+  getDrawCanvasSyncForRoom(code: string): DrawCanvasSyncPayload | null {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    if (!room || room.activeGameId !== 'vertice-draw' || !room.drawEngine) {
+      return null;
+    }
+    return room.drawEngine.getCanvasSyncPayload();
+  }
+
   transferHost(
     socketId: string,
     targetPlayerId: string,
@@ -956,6 +1246,7 @@ export class RoomManager {
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -1219,6 +1510,7 @@ export class RoomManager {
       currentRoom.triviaEngine?.syncPlayers(currentRoom.players);
       currentRoom.kartsEngine?.syncPlayers(currentRoom.players);
       currentRoom.geoEngine?.syncPlayers(currentRoom.players);
+      currentRoom.drawEngine?.syncPlayers(currentRoom.players);
 
       this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
       if (removedSnapshot) {
@@ -1233,6 +1525,7 @@ export class RoomManager {
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
 
     return { updatedRoom: this.toPublicRoomState(room) };
   }
@@ -1285,6 +1578,7 @@ export class RoomManager {
     room.triviaEngine?.syncPlayers(room.players);
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
 
     return {
       updatedRoom: this.toPublicRoomState(room),
@@ -1307,6 +1601,8 @@ export class RoomManager {
       room.kartsEngine = null;
       room.geoEngine?.dispose();
       room.geoEngine = null;
+      room.drawEngine?.dispose();
+      room.drawEngine = null;
       if (room.tvDisconnectTimer) {
         clearTimeout(room.tvDisconnectTimer);
       }
@@ -1326,6 +1622,8 @@ export class RoomManager {
     room.kartsEngine = null;
     room.geoEngine?.dispose();
     room.geoEngine = null;
+    room.drawEngine?.dispose();
+    room.drawEngine = null;
     if (room.tvDisconnectTimer) {
       clearTimeout(room.tvDisconnectTimer);
       room.tvDisconnectTimer = null;
@@ -1511,6 +1809,7 @@ export class RoomManager {
       trivia: room.triviaEngine ? room.triviaEngine.getPublicState() : null,
       karts: room.kartsEngine ? room.kartsEngine.getPublicState() : null,
       geo: room.geoEngine ? room.geoEngine.getPublicState() : null,
+      draw: room.drawEngine ? room.drawEngine.getPublicState() : null,
       tvConnected: room.tvConnected,
       locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,

@@ -252,7 +252,7 @@ export function HomeView({
                 </p>
               </div>
               <span className="text-xs text-slate-400 whitespace-nowrap">
-                2 juegos planificados para la primera biblioteca
+                {catalog.length} juegos disponibles en la biblioteca
               </span>
             </div>
 
@@ -312,7 +312,7 @@ export function HomeView({
         <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-6 py-8 text-xs text-slate-500 sm:flex-row sm:items-center">
           <span>Vértice Arcade · Plataforma web multijugador online</span>
           <div className="flex flex-wrap items-center gap-4">
-            <span>2 juegos jugables · Salas online de hasta 8 jugadores</span>
+            <span>{catalog.length} juegos jugables · Salas online de hasta 8 jugadores</span>
             {onOpenMultiTestLab && (
               <button
                 type="button"

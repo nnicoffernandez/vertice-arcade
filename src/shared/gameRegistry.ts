@@ -56,6 +56,22 @@ export const GAME_REGISTRY: readonly GameCatalogItem[] = [
     controlSummary: 'Mapa político interactivo táctil con desplazamiento, zoom con pellizco, marcador móvil y confirmación.',
     availability: 'PLAYABLE',
   },
+  {
+    id: 'vertice-draw',
+    title: 'Vértice Draw',
+    genre: 'dibujo',
+    genreLabel: 'Dibujo y Adivinanza',
+    description:
+      'Elegí entre dos palabras secretas, dibujá en tiempo real desde tu celular y adiviná antes que nadie para sumar más puntos.',
+    minPlayers: 2,
+    maxPlayers: 8,
+    durationLabel: '4–12 min por partida',
+    coverImage: '/src/assets/images/game_cover_draw_1797343974145.jpg',
+    accentHex: '#A78BFA',
+    controlLayout: 'TRIVIA_OPTIONS',
+    controlSummary: 'Lienzo táctil con colores, grosores, borrador, deshacer/rehacer y cuadro rápido para adivinar.',
+    availability: 'PLAYABLE',
+  },
 ];
 
 export function getGameCatalog(): readonly GameCatalogItem[] {

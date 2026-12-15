@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
+import { DrawGameController } from './components/controllers/DrawGameController.tsx';
 import { GeoGameController } from './components/controllers/GeoGameController.tsx';
 import { KartsGameController } from './components/controllers/KartsGameController.tsx';
 import { TriviaGameController } from './components/controllers/TriviaGameController.tsx';
+import type { DrawCanvasClientEvent } from './components/draw/DrawCanvas.tsx';
 import {
   clearPlayerSession,
   clearTvSession,
@@ -18,6 +20,18 @@ import {
   type ControlInputPayload,
   type PlayerControlSnapshot,
 } from './shared/controlSchemas.ts';
+import type {
+  DrawCanvasSyncPayload,
+  DrawConfig,
+  DrawPrivateState,
+  DrawPublicState,
+  DrawStrokeAppendBroadcast,
+  DrawStrokeAppendPayload,
+  DrawStrokeEndBroadcast,
+  DrawStrokeEndPayload,
+  DrawStrokeStartBroadcast,
+  DrawStrokeStartPayload,
+} from './shared/draw/types.ts';
 import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from './shared/geo/types.ts';
 import type {
   KartCharacterId,
@@ -29,6 +43,7 @@ import type {
 } from './shared/karts/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
+import { DrawTvView } from './views/DrawTvView.tsx';
 import { GeoTvView } from './views/GeoTvView.tsx';
 import { HomeView } from './views/HomeView.tsx';
 import { HostLobbyView } from './views/HostLobbyView.tsx';
@@ -80,6 +95,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [controlSnapshots, setControlSnapshots] = useState<PlayerControlSnapshot[]>([]);
   const [recoveredGeoPin, setRecoveredGeoPin] = useState<GeoPlayerPinState | null>(null);
+  const [drawPrivateState, setDrawPrivateState] = useState<DrawPrivateState | null>(null);
   const socketStatus = useSocketStatus();
 
   const viewRef = useRef<AppView>(view);
@@ -88,6 +104,8 @@ export default function App() {
   const initialRecoveryDoneRef = useRef(false);
   const latestKartsFrameRef = useRef<KartFrameState | null>(null);
   const kartsFrameListenersRef = useRef<Set<(frame: KartFrameState) => void>>(new Set());
+  const latestDrawSyncRef = useRef<DrawCanvasSyncPayload | null>(null);
+  const drawCanvasListenersRef = useRef<Set<(evt: DrawCanvasClientEvent) => void>>(new Set());
 
   viewRef.current = view;
   roomRef.current = room;
@@ -211,6 +229,8 @@ export default function App() {
         if (!stillExists) {
           clearPlayerSession(true);
           latestKartsFrameRef.current = null;
+          latestDrawSyncRef.current = null;
+          setDrawPrivateState(null);
           setRoom(null);
           setControlSnapshots([]);
           setCurrentPlayerId(null);
@@ -253,11 +273,94 @@ export default function App() {
       setRecoveredGeoPin(pin);
     };
 
+    const handleDrawState = (draw: DrawPublicState | null) => {
+      if (!draw || draw.phase === 'SETUP') {
+        latestDrawSyncRef.current = null;
+        if (!draw) {
+          setDrawPrivateState(null);
+        }
+      }
+      setRoom((prev) => (prev ? { ...prev, draw } : prev));
+    };
+
+    const handleDrawPrivateState = (privateState: DrawPrivateState | null) => {
+      setDrawPrivateState(privateState);
+    };
+
+    const handleDrawCanvasSync = (sync: DrawCanvasSyncPayload) => {
+      latestDrawSyncRef.current = sync;
+      for (const listener of drawCanvasListenersRef.current) {
+        listener({ type: 'SYNC', payload: sync });
+      }
+    };
+
+    const handleDrawStrokeStart = (payload: DrawStrokeStartBroadcast) => {
+      const currentSync = latestDrawSyncRef.current;
+      if (
+        currentSync &&
+        currentSync.matchId === payload.matchId &&
+        currentSync.roundIndex === payload.roundIndex &&
+        !currentSync.strokes.some((s) => s.id === payload.stroke.id)
+      ) {
+        currentSync.strokes.push({
+          ...payload.stroke,
+          points: payload.stroke.points.map((pt) => [pt[0], pt[1]]),
+        });
+        currentSync.revision = payload.revision;
+      }
+      for (const listener of drawCanvasListenersRef.current) {
+        listener({ type: 'START', payload });
+      }
+    };
+
+    const handleDrawStrokeAppend = (payload: DrawStrokeAppendBroadcast) => {
+      const currentSync = latestDrawSyncRef.current;
+      if (
+        currentSync &&
+        currentSync.matchId === payload.matchId &&
+        currentSync.roundIndex === payload.roundIndex
+      ) {
+        const target = currentSync.strokes.find((s) => s.id === payload.strokeId);
+        if (target) {
+          for (const pt of payload.points) {
+            const last = target.points[target.points.length - 1];
+            if (!last || last[0] !== pt[0] || last[1] !== pt[1]) {
+              target.points.push([pt[0], pt[1]]);
+            }
+          }
+          currentSync.revision = payload.revision;
+        }
+      }
+      for (const listener of drawCanvasListenersRef.current) {
+        listener({ type: 'APPEND', payload });
+      }
+    };
+
+    const handleDrawStrokeEnd = (payload: DrawStrokeEndBroadcast) => {
+      const currentSync = latestDrawSyncRef.current;
+      if (
+        currentSync &&
+        currentSync.matchId === payload.matchId &&
+        currentSync.roundIndex === payload.roundIndex
+      ) {
+        const target = currentSync.strokes.find((s) => s.id === payload.strokeId);
+        if (target) {
+          target.completed = true;
+          currentSync.revision = payload.revision;
+        }
+      }
+      for (const listener of drawCanvasListenersRef.current) {
+        listener({ type: 'END', payload });
+      }
+    };
+
     const handleRoomClosed = (payload: { reason: string }) => {
       clearPlayerSession(true);
       clearTvSession();
       latestKartsFrameRef.current = null;
+      latestDrawSyncRef.current = null;
       setRecoveredGeoPin(null);
+      setDrawPrivateState(null);
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -268,7 +371,9 @@ export default function App() {
     const handleRoomKicked = (payload: { reason: string }) => {
       clearPlayerSession(true);
       latestKartsFrameRef.current = null;
+      latestDrawSyncRef.current = null;
       setRecoveredGeoPin(null);
+      setDrawPrivateState(null);
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -280,7 +385,9 @@ export default function App() {
       clearPlayerSession(false);
       clearTvSession();
       latestKartsFrameRef.current = null;
+      latestDrawSyncRef.current = null;
       setRecoveredGeoPin(null);
+      setDrawPrivateState(null);
       setRoom(null);
       setControlSnapshots([]);
       setCurrentPlayerId(null);
@@ -296,6 +403,12 @@ export default function App() {
     socket.on('karts:frame', handleKartsFrame);
     socket.on('geo:state', handleGeoState);
     socket.on('geo:myPin', handleGeoMyPin);
+    socket.on('draw:state', handleDrawState);
+    socket.on('draw:privateState', handleDrawPrivateState);
+    socket.on('draw:canvasSync', handleDrawCanvasSync);
+    socket.on('draw:strokeStart', handleDrawStrokeStart);
+    socket.on('draw:strokeAppend', handleDrawStrokeAppend);
+    socket.on('draw:strokeEnd', handleDrawStrokeEnd);
     socket.on('room:closed', handleRoomClosed);
     socket.on('room:kicked', handleRoomKicked);
     socket.on('session:replaced', handleSessionReplaced);
@@ -313,6 +426,12 @@ export default function App() {
       socket.off('karts:frame', handleKartsFrame);
       socket.off('geo:state', handleGeoState);
       socket.off('geo:myPin', handleGeoMyPin);
+      socket.off('draw:state', handleDrawState);
+      socket.off('draw:privateState', handleDrawPrivateState);
+      socket.off('draw:canvasSync', handleDrawCanvasSync);
+      socket.off('draw:strokeStart', handleDrawStrokeStart);
+      socket.off('draw:strokeAppend', handleDrawStrokeAppend);
+      socket.off('draw:strokeEnd', handleDrawStrokeEnd);
       socket.off('room:closed', handleRoomClosed);
       socket.off('room:kicked', handleRoomKicked);
       socket.off('session:replaced', handleSessionReplaced);
@@ -333,6 +452,8 @@ export default function App() {
       clearPlayerSession(false);
       saveTvSession({ roomCode: result.room.code, tvToken: result.tvToken });
       latestKartsFrameRef.current = null;
+      latestDrawSyncRef.current = null;
+      setDrawPrivateState(null);
       setRoom(result.room);
       setCurrentPlayerId(null);
       setView('HOST_LOBBY');
@@ -379,6 +500,8 @@ export default function App() {
     const socket = getSocket();
     socket.emit('room:close');
     clearTvSession();
+    latestDrawSyncRef.current = null;
+    setDrawPrivateState(null);
     setRoom(null);
     setControlSnapshots([]);
     setCurrentPlayerId(null);
@@ -391,6 +514,8 @@ export default function App() {
     socket.emit('room:leave');
     clearPlayerSession(true);
     latestKartsFrameRef.current = null;
+    latestDrawSyncRef.current = null;
+    setDrawPrivateState(null);
     setRoom(null);
     setControlSnapshots([]);
     setCurrentPlayerId(null);
@@ -705,6 +830,129 @@ export default function App() {
     });
   };
 
+  const handleUpdateDrawConfig = (partial: Partial<DrawConfig>) => {
+    const socket = getSocket();
+    socket.emit('draw:updateConfig', partial, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleStartDrawMatch = () => {
+    const socket = getSocket();
+    socket.emit('draw:startMatch', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleChooseDrawWord = (roundIndex: number, wordId: string) => {
+    const socket = getSocket();
+    socket.emit('draw:chooseWord', { roundIndex, wordId }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleSubmitDrawGuess = (roundIndex: number, guess: string) => {
+    const socket = getSocket();
+    socket.emit('draw:submitGuess', { roundIndex, guess }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleDrawStrokeStart = (payload: DrawStrokeStartPayload) => {
+    const socket = getSocket();
+    socket.emit('draw:strokeStart', payload);
+  };
+
+  const handleDrawStrokeAppend = (payload: DrawStrokeAppendPayload) => {
+    const socket = getSocket();
+    socket.emit('draw:strokeAppend', payload);
+  };
+
+  const handleDrawStrokeEnd = (payload: DrawStrokeEndPayload) => {
+    const socket = getSocket();
+    socket.emit('draw:strokeEnd', payload);
+  };
+
+  const handleDrawUndo = (roundIndex: number) => {
+    if (!room?.draw) {
+      return;
+    }
+    const socket = getSocket();
+    socket.emit('draw:undo', { matchId: room.draw.matchId, roundIndex }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleDrawRedo = (roundIndex: number) => {
+    if (!room?.draw) {
+      return;
+    }
+    const socket = getSocket();
+    socket.emit('draw:redo', { matchId: room.draw.matchId, roundIndex }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleDrawClear = (roundIndex: number) => {
+    if (!room?.draw) {
+      return;
+    }
+    const socket = getSocket();
+    socket.emit('draw:clear', { matchId: room.draw.matchId, roundIndex }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleNextDrawPhase = () => {
+    const socket = getSocket();
+    socket.emit('draw:nextPhase', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handlePlayDrawAgain = (keepSettings: boolean) => {
+    const socket = getSocket();
+    socket.emit('draw:playAgain', { keepSettings }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
   if (isMultiTestLab) {
     return (
       <LocalMultiTestView
@@ -767,6 +1015,23 @@ export default function App() {
           onStartMatch={handleStartGeoMatch}
           onNextPhase={handleNextGeoPhase}
           onPlayAgain={handlePlayGeoAgain}
+          onReturnToLobby={handleReturnToLobby}
+        />
+      );
+    }
+
+    if (room.activeGameId === 'vertice-draw' && room.draw) {
+      return (
+        <DrawTvView
+          room={room}
+          draw={room.draw}
+          latestSyncRef={latestDrawSyncRef}
+          canvasListenersRef={drawCanvasListenersRef}
+          actionError={errorMessage}
+          onUpdateConfig={handleUpdateDrawConfig}
+          onStartMatch={handleStartDrawMatch}
+          onNextPhase={handleNextDrawPhase}
+          onPlayAgain={handlePlayDrawAgain}
           onReturnToLobby={handleReturnToLobby}
         />
       );
@@ -844,6 +1109,34 @@ export default function App() {
             onReturnToLobby={handleReturnToLobby}
             onPlacePin={handlePlaceGeoPin}
             onConfirmAnswer={handleConfirmGeoAnswer}
+          />
+        );
+      }
+
+      if (room.activeGameId === 'vertice-draw' && room.draw) {
+        return (
+          <DrawGameController
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            draw={room.draw}
+            privateState={drawPrivateState}
+            latestSyncRef={latestDrawSyncRef}
+            canvasListenersRef={drawCanvasListenersRef}
+            isConnected={socketStatus === 'connected'}
+            actionError={errorMessage}
+            onUpdateConfig={handleUpdateDrawConfig}
+            onStartMatch={handleStartDrawMatch}
+            onChooseWord={handleChooseDrawWord}
+            onSubmitGuess={handleSubmitDrawGuess}
+            onStrokeStart={handleDrawStrokeStart}
+            onStrokeAppend={handleDrawStrokeAppend}
+            onStrokeEnd={handleDrawStrokeEnd}
+            onUndo={handleDrawUndo}
+            onRedo={handleDrawRedo}
+            onClear={handleDrawClear}
+            onNextPhase={handleNextDrawPhase}
+            onPlayAgain={handlePlayDrawAgain}
+            onReturnToLobby={handleReturnToLobby}
           />
         );
       }

@@ -47,6 +47,27 @@ async function startServer(): Promise<void> {
     onGeoStateUpdated: (roomCode, geo) => {
       io.to(roomCode).emit('geo:state', geo);
     },
+    onDrawStateUpdated: (roomCode, draw) => {
+      io.to(roomCode).emit('draw:state', draw);
+    },
+    onDrawPrivateStateUpdated: (targetSocketId, privateState) => {
+      const targetSocket = io.sockets.sockets.get(targetSocketId);
+      if (targetSocket) {
+        targetSocket.emit('draw:privateState', privateState);
+      }
+    },
+    onDrawCanvasSync: (roomCode, sync) => {
+      io.to(roomCode).emit('draw:canvasSync', sync);
+    },
+    onDrawStrokeStart: (roomCode, payload) => {
+      io.to(roomCode).emit('draw:strokeStart', payload);
+    },
+    onDrawStrokeAppend: (roomCode, payload) => {
+      io.to(roomCode).emit('draw:strokeAppend', payload);
+    },
+    onDrawStrokeEnd: (roomCode, payload) => {
+      io.to(roomCode).emit('draw:strokeEnd', payload);
+    },
     onRoomExpired: (closedCode, playerSocketIds) => {
       for (const targetId of playerSocketIds) {
         const targetSocket = io.sockets.sockets.get(targetId);

@@ -66,6 +66,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         if (kartsFrame) {
           socket.emit('karts:frame', kartsFrame);
         }
+        const drawCanvas = roomManager.getDrawCanvasSyncForRoom(result.room.code);
+        if (drawCanvas) {
+          socket.emit('draw:canvasSync', drawCanvas);
+        }
       } catch {
         callback({ ok: false, error: 'No se pudo restaurar la pantalla principal.' });
       }
@@ -119,6 +123,14 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         if (geoPin) {
           socket.emit('geo:myPin', geoPin);
         }
+        const drawPrivate = roomManager.getDrawPrivateStateForSocket(socket.id);
+        if (drawPrivate) {
+          socket.emit('draw:privateState', drawPrivate);
+        }
+        const drawCanvas = roomManager.getDrawCanvasSyncForRoom(result.room.code);
+        if (drawCanvas) {
+          socket.emit('draw:canvasSync', drawCanvas);
+        }
       } catch {
         callback({ ok: false, error: 'Ocurrió un error al intentar unirse a la sala.' });
       }
@@ -166,6 +178,14 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         const geoPin = roomManager.getGeoPlayerPinForSocket(socket.id);
         if (geoPin) {
           socket.emit('geo:myPin', geoPin);
+        }
+        const drawPrivate = roomManager.getDrawPrivateStateForSocket(socket.id);
+        if (drawPrivate) {
+          socket.emit('draw:privateState', drawPrivate);
+        }
+        const drawCanvas = roomManager.getDrawCanvasSyncForRoom(result.room.code);
+        if (drawCanvas) {
+          socket.emit('draw:canvasSync', drawCanvas);
         }
       } catch {
         callback({
@@ -223,6 +243,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('trivia:state', result.room.trivia);
       io.to(result.room.code).emit('karts:state', result.room.karts);
       io.to(result.room.code).emit('geo:state', result.room.geo);
+      io.to(result.room.code).emit('draw:state', result.room.draw);
     });
 
     socket.on('host:returnToLobby', (callback) => {
@@ -236,6 +257,8 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('trivia:state', null);
       io.to(result.room.code).emit('karts:state', null);
       io.to(result.room.code).emit('geo:state', null);
+      io.to(result.room.code).emit('draw:state', null);
+      io.to(result.room.code).emit('draw:privateState', null);
       io.to(result.room.code).emit('room:state', result.room);
     });
 
@@ -325,6 +348,80 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
 
     socket.on('geo:playAgain', (payload, callback) => {
       const result = roomManager.playGeoAgain(socket.id, payload?.keepSettings ?? true);
+      callback(result);
+    });
+
+    socket.on('draw:updateConfig', (payload, callback) => {
+      const result = roomManager.updateDrawConfig(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('draw:startMatch', (callback) => {
+      const result = roomManager.startDrawMatch(socket.id);
+      callback(result);
+    });
+
+    socket.on('draw:chooseWord', (payload, callback) => {
+      const result = roomManager.chooseDrawWord(
+        socket.id,
+        Number(payload?.roundIndex),
+        String(payload?.wordId ?? ''),
+      );
+      callback(result);
+    });
+
+    socket.on('draw:submitGuess', (payload, callback) => {
+      const result = roomManager.submitDrawGuess(
+        socket.id,
+        Number(payload?.roundIndex),
+        String(payload?.guess ?? ''),
+      );
+      callback(result);
+    });
+
+    socket.on('draw:strokeStart', (payload) => {
+      if (!payload || typeof payload !== 'object') {
+        return;
+      }
+      roomManager.handleDrawStrokeStart(socket.id, payload);
+    });
+
+    socket.on('draw:strokeAppend', (payload) => {
+      if (!payload || typeof payload !== 'object') {
+        return;
+      }
+      roomManager.handleDrawStrokeAppend(socket.id, payload);
+    });
+
+    socket.on('draw:strokeEnd', (payload) => {
+      if (!payload || typeof payload !== 'object') {
+        return;
+      }
+      roomManager.handleDrawStrokeEnd(socket.id, payload);
+    });
+
+    socket.on('draw:undo', (payload, callback) => {
+      const result = roomManager.handleDrawUndo(socket.id, Number(payload?.roundIndex));
+      callback(result);
+    });
+
+    socket.on('draw:redo', (payload, callback) => {
+      const result = roomManager.handleDrawRedo(socket.id, Number(payload?.roundIndex));
+      callback(result);
+    });
+
+    socket.on('draw:clear', (payload, callback) => {
+      const result = roomManager.handleDrawClear(socket.id, Number(payload?.roundIndex));
+      callback(result);
+    });
+
+    socket.on('draw:nextPhase', (callback) => {
+      const result = roomManager.nextDrawPhase(socket.id);
+      callback(result);
+    });
+
+    socket.on('draw:playAgain', (payload, callback) => {
+      const result = roomManager.playDrawAgain(socket.id, payload?.keepSettings ?? true);
       callback(result);
     });
 
