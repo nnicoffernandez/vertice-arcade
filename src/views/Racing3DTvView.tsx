@@ -16,6 +16,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TrackMinimap3D } from '../components/racing3d/TrackMinimap3D.tsx';
 import { GaragePreview3D } from '../game/racing3d/GaragePreview3D.tsx';
+import { MultiplayerShowroom3D } from '../game/racing3d/MultiplayerShowroom3D.tsx';
 import { Racing3DRenderer } from '../game/racing3d/Racing3DRenderer.ts';
 import { computeSplitScreenGrid } from '../game/racing3d/splitScreenLayout.ts';
 import { racing3dAudio } from '../services/racing3dAudio.ts';
@@ -411,37 +412,28 @@ export function Racing3DTvView({
         <div className="flex-1 grid grid-cols-12 gap-5 mt-5 min-h-0">
           {/* COLUMNA IZQUIERDA: Visor 3D interactivo + Grilla de 8 Pilotos */}
           <div className="col-span-12 lg:col-span-7 flex flex-col gap-4">
-            {/* Showroom 3D giratorio */}
-            <div className="relative h-[290px] sm:h-[330px] rounded-3xl border border-white/12 bg-gradient-to-b from-[#0E172A] via-[#090F1D] to-[#060912] overflow-hidden">
-              {highlightedSetup && (
-                <GaragePreview3D
-                  vehicleId={highlightedSetup.vehicleId}
-                  colorId={highlightedSetup.colorId}
-                  rimColorId={highlightedSetup.rimColorId}
-                  decalId={highlightedSetup.decalId}
-                  raceNumber={
-                    Math.max(
-                      1,
-                      racing3d.setups.findIndex((s) => s.playerId === highlightedSetup.playerId) + 1,
-                    )
-                  }
-                  accentHex={previewColor.hex}
-                />
-              )}
+            {/* Showroom 3D interactivo con todos los jugadores (1-8 simultáneos) */}
+            <div className="relative h-[330px] sm:h-[390px] rounded-3xl border border-white/12 bg-gradient-to-b from-[#0E172A] via-[#090F1D] to-[#060912] overflow-hidden shadow-2xl">
+              <MultiplayerShowroom3D
+                setups={racing3d.setups}
+                focusedPlayerId={highlightedSetup?.playerId}
+                onSelectPlayer={(id) => setFocusedSetupId(id)}
+              />
 
               {highlightedSetup && (
-                <div className="absolute top-4 left-5 pointer-events-none">
-                  <p className="text-[11px] uppercase tracking-wider font-bold text-cyan-300">
-                    Piloto en Exhibición · {highlightedSetup.nickname}
-                  </p>
-                  <h2 className="font-display font-black text-2xl">{previewVehicle.name}</h2>
-                  <p className="text-xs text-slate-300">
-                    {previewVehicle.classLabel} · {previewColor.name}
-                  </p>
+                <div className="absolute bottom-4 left-5 pointer-events-none flex items-center gap-2.5 bg-black/60 backdrop-blur-md px-3.5 py-1.5 rounded-2xl border border-white/10 text-xs shadow-lg">
+                  <div
+                    className="w-2.5 h-2.5 rounded-full"
+                    style={{ backgroundColor: highlightedSetup.colorHex || '#38BDF8' }}
+                  />
+                  <div>
+                    <span className="font-bold text-white">{highlightedSetup.nickname}</span>
+                    <span className="text-slate-400 ml-1.5 font-mono">({previewVehicle.name} · {previewColor.name})</span>
+                  </div>
                 </div>
               )}
 
-              <div className="absolute bottom-4 right-5 pointer-events-none flex gap-3 text-xs font-mono bg-black/50 px-3 py-1.5 rounded-xl border border-white/10">
+              <div className="absolute bottom-4 right-5 pointer-events-none flex gap-3 text-xs font-mono bg-black/60 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 shadow-lg">
                 <span>VEL {previewVehicle.uiStats.speed}</span>
                 <span>ACEL {previewVehicle.uiStats.acceleration}</span>
                 <span>MAN {previewVehicle.uiStats.handling}</span>

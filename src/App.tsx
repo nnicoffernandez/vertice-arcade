@@ -43,14 +43,19 @@ import type {
   KartVehicleId,
 } from './shared/karts/types.ts';
 import type {
+  Racing3DCaliperColorId,
   Racing3DColorId,
   Racing3DDecalId,
   Racing3DFrameState,
   Racing3DInputPayload,
+  Racing3DPaintFinishId,
   Racing3DPublicState,
   Racing3DRaceConfig,
   Racing3DRimColorId,
+  Racing3DRimStyleId,
+  Racing3DSpoilerId,
   Racing3DVehicleId,
+  Racing3DWindowTintId,
 } from './shared/racing3d/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
@@ -818,8 +823,13 @@ export default function App() {
   const handleUpdateRacing3dSetup = (payload: {
     vehicleId?: Racing3DVehicleId;
     colorId?: Racing3DColorId;
+    finishId?: Racing3DPaintFinishId;
+    rimStyleId?: Racing3DRimStyleId;
     rimColorId?: Racing3DRimColorId;
+    caliperColorId?: Racing3DCaliperColorId;
+    spoilerId?: Racing3DSpoilerId;
     decalId?: Racing3DDecalId;
+    windowTintId?: Racing3DWindowTintId;
     ready?: boolean;
   }) => {
     const socket = getSocket();

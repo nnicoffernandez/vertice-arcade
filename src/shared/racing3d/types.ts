@@ -17,19 +17,81 @@ export type Racing3DTrackId =
 
 export type Racing3DColorId =
   | 'rojo-corsa'
+  | 'bordo-profundo'
   | 'azul-cobalto'
-  | 'amarillo-solar'
+  | 'azul-electrico'
+  | 'celeste-glaciar'
+  | 'verde-racing'
   | 'verde-esmeralda'
+  | 'amarillo-solar'
   | 'naranja-magma'
-  | 'violeta-neon'
   | 'blanco-perla'
+  | 'negro-obsidiana'
   | 'grafito-mate'
+  | 'plateado-mercurio'
+  | 'violeta-neon'
+  | 'rosa-fucsia'
+  | 'dorado-puro'
   | 'cian-electrico'
   | 'magenta-turbo';
 
-export type Racing3DRimColorId = 'cromo' | 'negro-mate' | 'dorado' | 'titanio' | 'bronce';
+export type Racing3DPaintFinishId =
+  | 'brillante'
+  | 'mate'
+  | 'metalizado'
+  | 'perlado'
+  | 'cromado'
+  | 'satinado'
+  | 'iridiscente';
 
-export type Racing3DDecalId = 'ninguna' | 'franja-doble' | 'lateral-gt' | 'numero-pro' | 'techo-oscuro';
+export type Racing3DRimStyleId =
+  | 'multirradio'
+  | 'cinco-radios'
+  | 'agresiva-estrella'
+  | 'competicion-gt'
+  | 'clasica-dish'
+  | 'futurista-aero';
+
+export type Racing3DRimColorId =
+  | 'cromo'
+  | 'negro-mate'
+  | 'dorado'
+  | 'titanio'
+  | 'bronce'
+  | 'blanco-nieve'
+  | 'rojo-anodizado';
+
+export type Racing3DCaliperColorId =
+  | 'rojo'
+  | 'amarillo'
+  | 'azul'
+  | 'verde'
+  | 'cromo'
+  | 'negro';
+
+export type Racing3DSpoilerId =
+  | 'serie'
+  | 'lip'
+  | 'gt_ala'
+  | 'cola_pato'
+  | 'aleta_tiburon'
+  | 'sin_aleron';
+
+export type Racing3DDecalId =
+  | 'ninguna'
+  | 'franja-doble'
+  | 'lateral-gt'
+  | 'numero-pro'
+  | 'geometria-cyber'
+  | 'capo-carbono'
+  | 'techo-oscuro';
+
+export type Racing3DWindowTintId =
+  | 'oscuro'
+  | 'claro'
+  | 'azul'
+  | 'ambar'
+  | 'camaleon';
 
 export type Racing3DGraphicsQuality = 'bajo' | 'medio' | 'alto';
 
@@ -65,8 +127,13 @@ export interface Racing3DPlayerSetup {
   vehicleId: Racing3DVehicleId;
   colorId: Racing3DColorId;
   colorHex: string;
+  finishId: Racing3DPaintFinishId;
+  rimStyleId: Racing3DRimStyleId;
   rimColorId: Racing3DRimColorId;
+  caliperColorId: Racing3DCaliperColorId;
+  spoilerId: Racing3DSpoilerId;
   decalId: Racing3DDecalId;
+  windowTintId: Racing3DWindowTintId;
   ready: boolean;
 }
 
@@ -97,8 +164,13 @@ export interface Racing3DCarSnapshot {
   vehicleId: Racing3DVehicleId;
   colorId: Racing3DColorId;
   colorHex: string;
+  finishId: Racing3DPaintFinishId;
+  rimStyleId: Racing3DRimStyleId;
   rimColorId: Racing3DRimColorId;
+  caliperColorId: Racing3DCaliperColorId;
+  spoilerId: Racing3DSpoilerId;
   decalId: Racing3DDecalId;
+  windowTintId: Racing3DWindowTintId;
   // Transformación 3D en el mundo (Y hacia arriba)
   x: number;
   y: number;
@@ -158,8 +230,13 @@ export interface Racing3DStandingRow {
   vehicleId: Racing3DVehicleId;
   colorId: Racing3DColorId;
   colorHex: string;
+  finishId: Racing3DPaintFinishId;
+  rimStyleId: Racing3DRimStyleId;
   rimColorId: Racing3DRimColorId;
+  caliperColorId: Racing3DCaliperColorId;
+  spoilerId: Racing3DSpoilerId;
   decalId: Racing3DDecalId;
+  windowTintId: Racing3DWindowTintId;
   rank: number;
   finished: boolean;
   finishTimeMs: number | null;

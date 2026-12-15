@@ -97,7 +97,12 @@ export interface TrackPropSeed {
     | 'mesa'
     | 'basalt'
     | 'lava_vent'
-    | 'lamp';
+    | 'lamp'
+    | 'lighthouse'
+    | 'yacht'
+    | 'umbrella'
+    | 'rock_arch'
+    | 'neon_sign';
   x: number;
   y: number;
   z: number;
@@ -721,34 +726,43 @@ const COSTA_DEL_SOL = buildTrackDefinition({
     isNight: false,
   },
   waypoints: [
-    { x: -15, y: 2.2, z: 168, halfWidth: 12.8, bankDeg: 0, surface: 'asphalt' },
-    { x: 115, y: 2.2, z: 168, halfWidth: 12.6, bankDeg: -2, surface: 'asphalt' },
-    { x: 225, y: 5.5, z: 118, halfWidth: 12.2, bankDeg: -8, surface: 'asphalt' },
-    { x: 252, y: 12.0, z: 10, halfWidth: 11.4, bankDeg: -6, surface: 'asphalt', isTunnel: true },
-    { x: 192, y: 15.5, z: -102, halfWidth: 11.8, bankDeg: -5, surface: 'asphalt' },
-    { x: 75, y: 13.5, z: -162, halfWidth: 11.4, bankDeg: 0, surface: 'coast_stone', isBridge: true },
-    { x: -45, y: 9.0, z: -112, halfWidth: 12.4, bankDeg: 6, surface: 'asphalt' },
-    { x: -145, y: 6.5, z: -178, halfWidth: 13.5, bankDeg: -9, surface: 'asphalt' },
-    { x: -245, y: 8.0, z: -98, halfWidth: 12.5, bankDeg: -7, surface: 'asphalt' },
-    { x: -252, y: 4.5, z: 22, halfWidth: 12.4, bankDeg: -6, surface: 'asphalt' },
-    { x: -185, y: 2.4, z: 130, halfWidth: 12.6, bankDeg: -4, surface: 'asphalt' },
-    { x: -95, y: 2.2, z: 168, halfWidth: 12.8, bankDeg: 0, surface: 'asphalt' },
+    { x: -15, y: 2.2, z: 168, halfWidth: 16.5, bankDeg: 0, surface: 'asphalt' },
+    { x: 115, y: 2.2, z: 168, halfWidth: 16.2, bankDeg: -2, surface: 'asphalt' },
+    { x: 225, y: 5.5, z: 118, halfWidth: 15.8, bankDeg: -8, surface: 'asphalt' },
+    { x: 252, y: 12.0, z: 10, halfWidth: 15.0, bankDeg: -6, surface: 'asphalt', isTunnel: true },
+    { x: 192, y: 15.5, z: -102, halfWidth: 15.4, bankDeg: -5, surface: 'asphalt' },
+    { x: 75, y: 13.5, z: -162, halfWidth: 15.0, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -45, y: 9.0, z: -112, halfWidth: 15.8, bankDeg: 6, surface: 'asphalt' },
+    { x: -145, y: 6.5, z: -178, halfWidth: 17.0, bankDeg: -9, surface: 'asphalt' },
+    { x: -245, y: 8.0, z: -98, halfWidth: 16.0, bankDeg: -7, surface: 'asphalt' },
+    { x: -252, y: 4.5, z: 22, halfWidth: 15.8, bankDeg: -6, surface: 'asphalt' },
+    { x: -185, y: 2.4, z: 130, halfWidth: 16.2, bankDeg: -4, surface: 'asphalt' },
+    { x: -95, y: 2.2, z: 168, halfWidth: 16.5, bankDeg: 0, surface: 'asphalt' },
   ],
   boostSpec: [
     { progress: 0.055, lateral: -3.2 },
     { progress: 0.38, lateral: 2.5 },
     { progress: 0.77, lateral: 0 },
   ],
-  rampSpec: [{ progress: 0.89, lateral: 0, launchVy: 13.5, width: 7.5, length: 9.5 }],
+  rampSpec: [{ progress: 0.89, lateral: 0, launchVy: 13.5, width: 8.5, length: 10.5 }],
   propConfig: {
-    step: 7,
-    minOffset: 5,
-    maxOffset: 28,
+    step: 6,
+    minOffset: 6,
+    maxOffset: 32,
     kinds: ['palm', 'villa', 'rock', 'lamp'],
     seed: 104729,
     colors: ['#F8FAFC', '#FEF3C7', '#FDE68A'],
     skipWaterBelowY: 3.5,
   },
+  extraProps: [
+    { kind: 'lighthouse', x: 210, y: 16.5, z: -150, scale: 2.5, yaw: 0.8 },
+    { kind: 'yacht', x: 60, y: -2.0, z: -210, scale: 1.8, yaw: 0.4 },
+    { kind: 'yacht', x: -40, y: -2.0, z: -230, scale: 1.6, yaw: -0.6 },
+    { kind: 'yacht', x: 130, y: -2.0, z: -240, scale: 2.0, yaw: 1.1 },
+    { kind: 'umbrella', x: 80, y: 1.5, z: -125, scale: 1.2, yaw: 0 },
+    { kind: 'umbrella', x: 72, y: 1.5, z: -130, scale: 1.2, yaw: 0.5 },
+    { kind: 'umbrella', x: 65, y: 1.5, z: -122, scale: 1.1, yaw: -0.4 },
+  ],
 });
 
 // ============================================================================
@@ -783,22 +797,22 @@ const METROPOLIS_NEON = buildTrackDefinition({
     isNight: true,
   },
   waypoints: [
-    { x: -55, y: 1.5, z: 205, halfWidth: 12.6, bankDeg: 0, surface: 'neon_grid' },
-    { x: 95, y: 1.5, z: 205, halfWidth: 12.6, bankDeg: 0, surface: 'neon_grid' },
-    { x: 235, y: 1.5, z: 155, halfWidth: 12.4, bankDeg: -7, surface: 'asphalt' },
-    { x: 248, y: 1.5, z: 18, halfWidth: 11.8, bankDeg: -5, surface: 'asphalt' },
-    { x: 170, y: 1.5, z: -108, halfWidth: 12.2, bankDeg: -6, surface: 'asphalt' },
-    { x: 88, y: 1.5, z: -18, halfWidth: 11.2, bankDeg: 0, surface: 'neon_grid', isTunnel: true },
-    { x: -18, y: 1.5, z: 0, halfWidth: 11.0, bankDeg: 0, surface: 'neon_grid', isTunnel: true },
-    { x: -125, y: 1.5, z: -4, halfWidth: 11.8, bankDeg: 0, surface: 'asphalt' },
-    { x: -240, y: 3.5, z: -60, halfWidth: 12.5, bankDeg: -8, surface: 'asphalt' },
-    { x: -232, y: 9.2, z: -178, halfWidth: 12.5, bankDeg: -8, surface: 'asphalt' },
-    { x: -102, y: 13.5, z: -192, halfWidth: 12.0, bankDeg: -5, surface: 'asphalt' },
-    { x: 0, y: 13.8, z: -98, halfWidth: 11.2, bankDeg: 0, surface: 'neon_grid', isBridge: true },
-    { x: 0, y: 13.8, z: 12, halfWidth: 11.2, bankDeg: 0, surface: 'neon_grid', isBridge: true },
-    { x: -15, y: 9.5, z: 108, halfWidth: 11.8, bankDeg: 4, surface: 'asphalt' },
-    { x: -165, y: 3.2, z: 148, halfWidth: 12.5, bankDeg: -7, surface: 'asphalt' },
-    { x: -152, y: 1.5, z: 205, halfWidth: 12.6, bankDeg: -4, surface: 'neon_grid' },
+    { x: -55, y: 1.5, z: 205, halfWidth: 16.2, bankDeg: 0, surface: 'neon_grid' },
+    { x: 95, y: 1.5, z: 205, halfWidth: 16.2, bankDeg: 0, surface: 'neon_grid' },
+    { x: 235, y: 1.5, z: 155, halfWidth: 15.8, bankDeg: -7, surface: 'asphalt' },
+    { x: 248, y: 1.5, z: 18, halfWidth: 15.2, bankDeg: -5, surface: 'asphalt' },
+    { x: 170, y: 1.5, z: -108, halfWidth: 15.6, bankDeg: -6, surface: 'asphalt' },
+    { x: 88, y: 1.5, z: -18, halfWidth: 14.6, bankDeg: 0, surface: 'neon_grid', isTunnel: true },
+    { x: -18, y: 1.5, z: 0, halfWidth: 14.4, bankDeg: 0, surface: 'neon_grid', isTunnel: true },
+    { x: -125, y: 1.5, z: -4, halfWidth: 15.2, bankDeg: 0, surface: 'asphalt' },
+    { x: -240, y: 3.5, z: -60, halfWidth: 16.0, bankDeg: -8, surface: 'asphalt' },
+    { x: -232, y: 9.2, z: -178, halfWidth: 16.0, bankDeg: -8, surface: 'asphalt' },
+    { x: -102, y: 13.5, z: -192, halfWidth: 15.4, bankDeg: -5, surface: 'asphalt' },
+    { x: 0, y: 13.8, z: -98, halfWidth: 14.6, bankDeg: 0, surface: 'neon_grid', isBridge: true },
+    { x: 0, y: 13.8, z: 12, halfWidth: 14.6, bankDeg: 0, surface: 'neon_grid', isBridge: true },
+    { x: -15, y: 9.5, z: 108, halfWidth: 15.2, bankDeg: 4, surface: 'asphalt' },
+    { x: -165, y: 3.2, z: 148, halfWidth: 16.0, bankDeg: -7, surface: 'asphalt' },
+    { x: -152, y: 1.5, z: 205, halfWidth: 16.2, bankDeg: -4, surface: 'neon_grid' },
   ],
   boostSpec: [
     { progress: 0.04, lateral: 0 },
@@ -806,15 +820,20 @@ const METROPOLIS_NEON = buildTrackDefinition({
     { progress: 0.69, lateral: 0 },
     { progress: 0.92, lateral: 3.0 },
   ],
-  rampSpec: [{ progress: 0.78, lateral: 0, launchVy: 14.0, width: 7.4, length: 9.0 }],
+  rampSpec: [{ progress: 0.78, lateral: 0, launchVy: 14.0, width: 8.5, length: 10.0 }],
   propConfig: {
-    step: 6,
-    minOffset: 5,
-    maxOffset: 30,
+    step: 5,
+    minOffset: 6,
+    maxOffset: 34,
     kinds: ['tower', 'billboard', 'lamp'],
     seed: 224737,
     colors: ['#06B6D4', '#EC4899', '#A855F7', '#38BDF8'],
   },
+  extraProps: [
+    { kind: 'neon_sign', x: -10, y: 15.5, z: 205, scale: 2.2, yaw: 0 },
+    { kind: 'neon_sign', x: 180, y: 14.0, z: 120, scale: 2.0, yaw: -0.6 },
+    { kind: 'neon_sign', x: -140, y: 16.0, z: -80, scale: 2.4, yaw: 0.7 },
+  ],
 });
 
 // ============================================================================
@@ -849,17 +868,17 @@ const MONTANA_EXTREMA = buildTrackDefinition({
     isNight: false,
   },
   waypoints: [
-    { x: -45, y: 2.0, z: 180, halfWidth: 12.2, bankDeg: 0, surface: 'snow_asphalt' },
-    { x: 95, y: 3.0, z: 180, halfWidth: 12.2, bankDeg: -3, surface: 'snow_asphalt' },
-    { x: 220, y: 10.0, z: 120, halfWidth: 12.2, bankDeg: -8, surface: 'asphalt' },
-    { x: 245, y: 19.5, z: -15, halfWidth: 11.6, bankDeg: -9, surface: 'asphalt' },
-    { x: 155, y: 26.5, z: -135, halfWidth: 11.5, bankDeg: -7, surface: 'snow_asphalt', isTunnel: true },
-    { x: 20, y: 29.0, z: -178, halfWidth: 11.0, bankDeg: 0, surface: 'coast_stone', isBridge: true },
-    { x: -115, y: 24.0, z: -145, halfWidth: 12.2, bankDeg: -8, surface: 'asphalt' },
-    { x: -92, y: 17.0, z: -48, halfWidth: 13.0, bankDeg: 8, surface: 'dirt' },
-    { x: -215, y: 12.5, z: -12, halfWidth: 12.6, bankDeg: -9, surface: 'asphalt' },
-    { x: -245, y: 7.0, z: 102, halfWidth: 12.4, bankDeg: -8, surface: 'snow_asphalt' },
-    { x: -145, y: 2.5, z: 175, halfWidth: 12.4, bankDeg: -4, surface: 'snow_asphalt' },
+    { x: -45, y: 2.0, z: 180, halfWidth: 15.6, bankDeg: 0, surface: 'snow_asphalt' },
+    { x: 95, y: 3.0, z: 180, halfWidth: 15.6, bankDeg: -3, surface: 'snow_asphalt' },
+    { x: 220, y: 10.0, z: 120, halfWidth: 15.6, bankDeg: -8, surface: 'asphalt' },
+    { x: 245, y: 19.5, z: -15, halfWidth: 15.0, bankDeg: -9, surface: 'asphalt' },
+    { x: 155, y: 26.5, z: -135, halfWidth: 14.8, bankDeg: -7, surface: 'snow_asphalt', isTunnel: true },
+    { x: 20, y: 29.0, z: -178, halfWidth: 14.4, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -115, y: 24.0, z: -145, halfWidth: 15.6, bankDeg: -8, surface: 'asphalt' },
+    { x: -92, y: 17.0, z: -48, halfWidth: 16.5, bankDeg: 8, surface: 'dirt' },
+    { x: -215, y: 12.5, z: -12, halfWidth: 16.0, bankDeg: -9, surface: 'asphalt' },
+    { x: -245, y: 7.0, z: 102, halfWidth: 15.8, bankDeg: -8, surface: 'snow_asphalt' },
+    { x: -145, y: 2.5, z: 175, halfWidth: 15.8, bankDeg: -4, surface: 'snow_asphalt' },
   ],
   boostSpec: [
     { progress: 0.04, lateral: 0 },
@@ -867,17 +886,20 @@ const MONTANA_EXTREMA = buildTrackDefinition({
     { progress: 0.84, lateral: -2.5 },
   ],
   rampSpec: [
-    { progress: 0.56, lateral: 0, launchVy: 14.5, width: 7.4, length: 9.0 },
-    { progress: 0.91, lateral: 2.4, launchVy: 13.0, width: 6.8, length: 8.5 },
+    { progress: 0.56, lateral: 0, launchVy: 14.5, width: 8.5, length: 10.0 },
+    { progress: 0.91, lateral: 2.4, launchVy: 13.0, width: 7.8, length: 9.5 },
   ],
   propConfig: {
-    step: 6,
-    minOffset: 5,
-    maxOffset: 30,
+    step: 5,
+    minOffset: 6,
+    maxOffset: 34,
     kinds: ['pine', 'rock', 'chalet'],
     seed: 339817,
     colors: ['#E2E8F0', '#92400E', '#B45309'],
   },
+  extraProps: [
+    { kind: 'rock_arch', x: -100, y: 22.0, z: -110, scale: 3.2, yaw: 0.5 },
+  ],
 });
 
 // ============================================================================
@@ -912,31 +934,34 @@ const DESIERTO_ROJO = buildTrackDefinition({
     isNight: false,
   },
   waypoints: [
-    { x: -30, y: 2.0, z: 185, halfWidth: 13.2, bankDeg: 0, surface: 'asphalt' },
-    { x: 135, y: 2.0, z: 185, halfWidth: 13.2, bankDeg: 0, surface: 'asphalt' },
-    { x: 265, y: 4.5, z: 120, halfWidth: 13.0, bankDeg: -8, surface: 'asphalt' },
-    { x: 255, y: 10.5, z: -20, halfWidth: 12.0, bankDeg: -5, surface: 'dirt', isTunnel: true },
-    { x: 165, y: 12.0, z: -155, halfWidth: 12.8, bankDeg: -8, surface: 'dirt' },
-    { x: 15, y: 9.0, z: -185, halfWidth: 11.8, bankDeg: 0, surface: 'coast_stone', isBridge: true },
-    { x: -135, y: 6.0, z: -145, halfWidth: 13.2, bankDeg: -7, surface: 'sand' },
-    { x: -245, y: 4.0, z: -55, halfWidth: 13.5, bankDeg: -9, surface: 'dirt' },
-    { x: -225, y: 2.5, z: 88, halfWidth: 13.0, bankDeg: -7, surface: 'asphalt' },
-    { x: -145, y: 2.0, z: 180, halfWidth: 13.2, bankDeg: -4, surface: 'asphalt' },
+    { x: -30, y: 2.0, z: 185, halfWidth: 16.6, bankDeg: 0, surface: 'asphalt' },
+    { x: 135, y: 2.0, z: 185, halfWidth: 16.6, bankDeg: 0, surface: 'asphalt' },
+    { x: 265, y: 4.5, z: 120, halfWidth: 16.4, bankDeg: -8, surface: 'asphalt' },
+    { x: 255, y: 10.5, z: -20, halfWidth: 15.2, bankDeg: -5, surface: 'dirt', isTunnel: true },
+    { x: 165, y: 12.0, z: -155, halfWidth: 16.0, bankDeg: -8, surface: 'dirt' },
+    { x: 15, y: 9.0, z: -185, halfWidth: 15.0, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -135, y: 6.0, z: -145, halfWidth: 16.6, bankDeg: -7, surface: 'sand' },
+    { x: -245, y: 4.0, z: -55, halfWidth: 17.0, bankDeg: -9, surface: 'dirt' },
+    { x: -225, y: 2.5, z: 88, halfWidth: 16.4, bankDeg: -7, surface: 'asphalt' },
+    { x: -145, y: 2.0, z: 180, halfWidth: 16.6, bankDeg: -4, surface: 'asphalt' },
   ],
   boostSpec: [
     { progress: 0.06, lateral: 0 },
     { progress: 0.48, lateral: -2.0 },
     { progress: 0.83, lateral: 0 },
   ],
-  rampSpec: [{ progress: 0.51, lateral: 0, launchVy: 16.0, width: 8.5, length: 10.0 }],
+  rampSpec: [{ progress: 0.51, lateral: 0, launchVy: 16.0, width: 9.5, length: 11.0 }],
   propConfig: {
-    step: 6,
-    minOffset: 6,
-    maxOffset: 34,
+    step: 5,
+    minOffset: 7,
+    maxOffset: 36,
     kinds: ['mesa', 'cactus', 'rock'],
     seed: 511991,
     colors: ['#C2410C', '#9A3412', '#B45309'],
   },
+  extraProps: [
+    { kind: 'rock_arch', x: 215, y: 12.0, z: -90, scale: 3.8, yaw: -0.3 },
+  ],
 });
 
 // ============================================================================
@@ -972,16 +997,16 @@ const ISLA_VOLCANICA = buildTrackDefinition({
     isNight: true,
   },
   waypoints: [
-    { x: -35, y: 3.0, z: 185, halfWidth: 12.5, bankDeg: 0, surface: 'volcanic' },
-    { x: 115, y: 3.5, z: 185, halfWidth: 12.2, bankDeg: -3, surface: 'volcanic' },
-    { x: 235, y: 8.5, z: 112, halfWidth: 12.0, bankDeg: -9, surface: 'volcanic' },
-    { x: 238, y: 15.0, z: -32, halfWidth: 11.4, bankDeg: -7, surface: 'volcanic', isTunnel: true },
-    { x: 138, y: 18.0, z: -158, halfWidth: 11.8, bankDeg: -8, surface: 'asphalt' },
-    { x: 10, y: 14.5, z: -120, halfWidth: 11.2, bankDeg: 0, surface: 'asphalt', isBridge: true },
-    { x: -102, y: 17.5, z: -172, halfWidth: 12.2, bankDeg: -8, surface: 'volcanic' },
-    { x: -235, y: 12.0, z: -98, halfWidth: 12.4, bankDeg: -9, surface: 'volcanic' },
-    { x: -245, y: 6.5, z: 42, halfWidth: 12.2, bankDeg: -8, surface: 'volcanic' },
-    { x: -158, y: 3.2, z: 162, halfWidth: 12.5, bankDeg: -5, surface: 'volcanic' },
+    { x: -35, y: 3.0, z: 185, halfWidth: 15.8, bankDeg: 0, surface: 'volcanic' },
+    { x: 115, y: 3.5, z: 185, halfWidth: 15.6, bankDeg: -3, surface: 'volcanic' },
+    { x: 235, y: 8.5, z: 112, halfWidth: 15.4, bankDeg: -9, surface: 'volcanic' },
+    { x: 238, y: 15.0, z: -32, halfWidth: 14.8, bankDeg: -7, surface: 'volcanic', isTunnel: true },
+    { x: 138, y: 18.0, z: -158, halfWidth: 15.2, bankDeg: -8, surface: 'asphalt' },
+    { x: 10, y: 14.5, z: -120, halfWidth: 14.6, bankDeg: 0, surface: 'asphalt', isBridge: true },
+    { x: -102, y: 17.5, z: -172, halfWidth: 15.6, bankDeg: -8, surface: 'volcanic' },
+    { x: -235, y: 12.0, z: -98, halfWidth: 15.8, bankDeg: -9, surface: 'volcanic' },
+    { x: -245, y: 6.5, z: 42, halfWidth: 15.6, bankDeg: -8, surface: 'volcanic' },
+    { x: -158, y: 3.2, z: 162, halfWidth: 15.8, bankDeg: -5, surface: 'volcanic' },
   ],
   boostSpec: [
     { progress: 0.05, lateral: 0 },
@@ -990,18 +1015,23 @@ const ISLA_VOLCANICA = buildTrackDefinition({
     { progress: 0.88, lateral: 0 },
   ],
   rampSpec: [
-    { progress: 0.49, lateral: 0, launchVy: 15.5, width: 7.4, length: 9.0 },
-    { progress: 0.91, lateral: 0, launchVy: 15.0, width: 7.8, length: 9.2 },
+    { progress: 0.49, lateral: 0, launchVy: 15.5, width: 8.5, length: 10.0 },
+    { progress: 0.91, lateral: 0, launchVy: 15.0, width: 9.0, length: 10.5 },
   ],
   propConfig: {
-    step: 6,
-    minOffset: 5,
-    maxOffset: 30,
+    step: 5,
+    minOffset: 6,
+    maxOffset: 32,
     kinds: ['basalt', 'lava_vent', 'rock'],
     seed: 882377,
     colors: ['#18181B', '#27272A', '#EA580C'],
     skipWaterBelowY: 3.2,
   },
+  extraProps: [
+    { kind: 'basalt', x: -70, y: 12.0, z: -145, scale: 2.2, yaw: 0 },
+    { kind: 'lava_vent', x: 50, y: 11.0, z: -140, scale: 2.0, yaw: 0.3 },
+    { kind: 'lava_vent', x: -170, y: 9.0, z: -130, scale: 2.4, yaw: -0.5 },
+  ],
 });
 
 export const RACING3D_TRACKS: readonly Racing3DTrackDefinition[] = [

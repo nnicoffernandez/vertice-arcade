@@ -643,4 +643,159 @@ function buildInstancedBiomeProps(
     bulbInst.instanceMatrix.needsUpdate = true;
     parent.add(poleInst, bulbInst);
   }
+
+  // Faro marítimo (Lighthouse)
+  const lighthouses = byKind.get('lighthouse') ?? [];
+  for (const lh of lighthouses) {
+    const lhGroup = new THREE.Group();
+    lhGroup.position.set(lh.x, lh.y, lh.z);
+    lhGroup.rotation.y = lh.yaw;
+    lhGroup.scale.setScalar(lh.scale);
+
+    const towerGeo = trackRes(new THREE.CylinderGeometry(2.0, 3.4, 22, 14));
+    const towerMat = trackRes(
+      new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        roughness: 0.6,
+      }),
+    );
+    const tower = new THREE.Mesh(towerGeo, towerMat);
+    tower.position.y = 11;
+    lhGroup.add(tower);
+
+    // Franja blanca central
+    const stripeGeo = trackRes(new THREE.CylinderGeometry(2.4, 2.8, 6.0, 14));
+    const stripeMat = trackRes(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 }));
+    const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+    stripe.position.y = 11;
+    lhGroup.add(stripe);
+
+    // Linterna superior con haz amarillo
+    const lanternGeo = trackRes(new THREE.CylinderGeometry(2.2, 2.2, 4.0, 12));
+    const lanternMat = trackRes(
+      new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfef08a,
+        emissiveIntensity: 2.5,
+        roughness: 0.2,
+      }),
+    );
+    const lantern = new THREE.Mesh(lanternGeo, lanternMat);
+    lantern.position.y = 23;
+    lhGroup.add(lantern);
+
+    // Cúpula superior
+    const domeGeo = trackRes(new THREE.ConeGeometry(2.4, 2.6, 12));
+    const domeMat = trackRes(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 }));
+    const dome = new THREE.Mesh(domeGeo, domeMat);
+    dome.position.y = 26;
+    lhGroup.add(dome);
+
+    parent.add(lhGroup);
+  }
+
+  // Yates / Veleros flotando en agua
+  const yachts = byKind.get('yacht') ?? [];
+  for (const y of yachts) {
+    const yachtGroup = new THREE.Group();
+    yachtGroup.position.set(y.x, y.y, y.z);
+    yachtGroup.rotation.y = y.yaw;
+    yachtGroup.scale.setScalar(y.scale);
+
+    const hullGeo = trackRes(new THREE.BoxGeometry(4.2, 1.8, 12));
+    const hullMat = trackRes(new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.2 }));
+    const hull = new THREE.Mesh(hullGeo, hullMat);
+    hull.position.y = 0.9;
+    yachtGroup.add(hull);
+
+    const cabinGeo = trackRes(new THREE.BoxGeometry(3.0, 1.5, 6.0));
+    const cabinMat = trackRes(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.2 }));
+    const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+    cabin.position.set(0, 2.2, -0.8);
+    yachtGroup.add(cabin);
+
+    const mastGeo = trackRes(new THREE.CylinderGeometry(0.08, 0.1, 9.5, 6));
+    const mastMat = trackRes(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8 }));
+    const mast = new THREE.Mesh(mastGeo, mastMat);
+    mast.position.set(0, 5.5, 0.5);
+    yachtGroup.add(mast);
+
+    parent.add(yachtGroup);
+  }
+
+  // Sombrillas de playa
+  const umbrellas = byKind.get('umbrella') ?? [];
+  if (umbrellas.length > 0) {
+    const poleGeo = trackRes(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6));
+    const poleMat = trackRes(new THREE.MeshStandardMaterial({ color: 0xd4d4d8 }));
+    const canopyGeo = trackRes(new THREE.ConeGeometry(1.6, 0.7, 8));
+    const canopyMat = trackRes(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.6 }));
+
+    const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, umbrellas.length);
+    const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, umbrellas.length);
+    umbrellas.forEach((u, idx) => {
+      dummy.position.set(u.x, u.y + 1.2, u.z);
+      dummy.rotation.set(0.08, u.yaw, 0);
+      dummy.scale.setScalar(u.scale);
+      dummy.updateMatrix();
+      poleInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(u.x, u.y + 2.3, u.z);
+      dummy.updateMatrix();
+      canopyInst.setMatrixAt(idx, dummy.matrix);
+    });
+    poleInst.instanceMatrix.needsUpdate = true;
+    canopyInst.instanceMatrix.needsUpdate = true;
+    parent.add(poleInst, canopyInst);
+  }
+
+  // Gran arco de roca natural
+  const arches = byKind.get('rock_arch') ?? [];
+  for (const arch of arches) {
+    const archGroup = new THREE.Group();
+    archGroup.position.set(arch.x, arch.y, arch.z);
+    archGroup.rotation.y = arch.yaw;
+    archGroup.scale.setScalar(arch.scale);
+
+    const archMat = trackRes(new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.9 }));
+    const pylonGeo = trackRes(new THREE.CylinderGeometry(2.5, 3.8, 16, 8));
+    const leftPylon = new THREE.Mesh(pylonGeo, archMat);
+    leftPylon.position.set(-11, 8, 0);
+    const rightPylon = new THREE.Mesh(pylonGeo, archMat);
+    rightPylon.position.set(11, 8, 0);
+
+    const spanGeo = trackRes(new THREE.BoxGeometry(26, 4.5, 6.0));
+    const span = new THREE.Mesh(spanGeo, archMat);
+    span.position.set(0, 16, 0);
+
+    archGroup.add(leftPylon, rightPylon, span);
+    parent.add(archGroup);
+  }
+
+  // Carteles de neón elevados cyberpunk
+  const neonSigns = byKind.get('neon_sign') ?? [];
+  for (const ns of neonSigns) {
+    const signGroup = new THREE.Group();
+    signGroup.position.set(ns.x, ns.y, ns.z);
+    signGroup.rotation.y = ns.yaw;
+    signGroup.scale.setScalar(ns.scale);
+
+    const frameGeo = trackRes(new THREE.BoxGeometry(11, 5.0, 0.4));
+    const frameMat = trackRes(new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8 }));
+    const frame = new THREE.Mesh(frameGeo, frameMat);
+    signGroup.add(frame);
+
+    const neonGlowGeo = trackRes(new THREE.BoxGeometry(10.2, 4.2, 0.5));
+    const neonGlowMat = trackRes(
+      new THREE.MeshStandardMaterial({
+        color: 0x06b6d4,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 2.2,
+      }),
+    );
+    const glow = new THREE.Mesh(neonGlowGeo, neonGlowMat);
+    signGroup.add(glow);
+
+    parent.add(signGroup);
+  }
 }

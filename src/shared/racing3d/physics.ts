@@ -5,13 +5,18 @@ import {
   type TrackSample3D,
 } from './tracks.ts';
 import type {
+  Racing3DCaliperColorId,
   Racing3DCarSnapshot,
   Racing3DColorId,
   Racing3DDecalId,
   Racing3DEventNotice,
   Racing3DInputPayload,
+  Racing3DPaintFinishId,
   Racing3DRimColorId,
+  Racing3DRimStyleId,
+  Racing3DSpoilerId,
   Racing3DVehicleId,
+  Racing3DWindowTintId,
 } from './types.ts';
 import { getRacing3DVehicleById } from './vehicles.ts';
 
@@ -24,8 +29,13 @@ export interface CarPhysicsEntity {
   vehicleId: Racing3DVehicleId;
   colorId: Racing3DColorId;
   colorHex: string;
+  finishId: Racing3DPaintFinishId;
+  rimStyleId: Racing3DRimStyleId;
   rimColorId: Racing3DRimColorId;
+  caliperColorId: Racing3DCaliperColorId;
+  spoilerId: Racing3DSpoilerId;
   decalId: Racing3DDecalId;
+  windowTintId: Racing3DWindowTintId;
   x: number;
   y: number;
   z: number;
@@ -101,15 +111,20 @@ export function createGridCarEntity(params: {
   vehicleId: Racing3DVehicleId;
   colorId: Racing3DColorId;
   colorHex: string;
+  finishId?: Racing3DPaintFinishId;
+  rimStyleId?: Racing3DRimStyleId;
   rimColorId: Racing3DRimColorId;
+  caliperColorId?: Racing3DCaliperColorId;
+  spoilerId?: Racing3DSpoilerId;
   decalId: Racing3DDecalId;
+  windowTintId?: Racing3DWindowTintId;
   slotIndex: number;
   track: Racing3DTrackDefinition;
 }): CarPhysicsEntity {
   const row = Math.floor(params.slotIndex / 2);
   const col = params.slotIndex % 2;
   const spawnProgress = (0.988 - row * 0.0085 + 1) % 1;
-  const lateralOffset = col === 0 ? -4.2 : 4.2;
+  const lateralOffset = col === 0 ? -4.8 : 4.8;
   const s = sample3DInterpolatedAtProgress(params.track.samples, spawnProgress);
 
   const x = s.x + s.rx * lateralOffset;
@@ -124,8 +139,13 @@ export function createGridCarEntity(params: {
     vehicleId: params.vehicleId,
     colorId: params.colorId,
     colorHex: params.colorHex,
+    finishId: params.finishId ?? 'metalizado',
+    rimStyleId: params.rimStyleId ?? 'cinco-radios',
     rimColorId: params.rimColorId,
+    caliperColorId: params.caliperColorId ?? 'rojo',
+    spoilerId: params.spoilerId ?? 'serie',
     decalId: params.decalId,
+    windowTintId: params.windowTintId ?? 'oscuro',
     x,
     y,
     z,
@@ -851,8 +871,13 @@ export function toCarSnapshot(car: CarPhysicsEntity, raceElapsedMs: number): Rac
     vehicleId: car.vehicleId,
     colorId: car.colorId,
     colorHex: car.colorHex,
+    finishId: car.finishId,
+    rimStyleId: car.rimStyleId,
     rimColorId: car.rimColorId,
+    caliperColorId: car.caliperColorId,
+    spoilerId: car.spoilerId,
     decalId: car.decalId,
+    windowTintId: car.windowTintId,
     x: Number(car.x.toFixed(3)),
     y: Number(car.y.toFixed(3)),
     z: Number(car.z.toFixed(3)),

@@ -27,14 +27,19 @@ import type {
   KartVehicleId,
 } from '../src/shared/karts/types.ts';
 import type {
+  Racing3DCaliperColorId,
   Racing3DColorId,
   Racing3DDecalId,
   Racing3DFrameState,
   Racing3DInputPayload,
+  Racing3DPaintFinishId,
   Racing3DPublicState,
   Racing3DRaceConfig,
   Racing3DRimColorId,
+  Racing3DRimStyleId,
+  Racing3DSpoilerId,
   Racing3DVehicleId,
+  Racing3DWindowTintId,
 } from '../src/shared/racing3d/types.ts';
 import type { TriviaConfig, TriviaPublicState } from '../src/shared/triviaTypes.ts';
 import {
@@ -966,8 +971,13 @@ export class RoomManager {
     payload: {
       vehicleId?: Racing3DVehicleId;
       colorId?: Racing3DColorId;
+      finishId?: Racing3DPaintFinishId;
+      rimStyleId?: Racing3DRimStyleId;
       rimColorId?: Racing3DRimColorId;
+      caliperColorId?: Racing3DCaliperColorId;
+      spoilerId?: Racing3DSpoilerId;
       decalId?: Racing3DDecalId;
+      windowTintId?: Racing3DWindowTintId;
       ready?: boolean;
     },
   ): { ok: true } | { ok: false; error: string } {

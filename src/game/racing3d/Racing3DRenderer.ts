@@ -322,7 +322,7 @@ export class Racing3DRenderer {
       activeIds.add(snap.playerId);
       nextOrder.push(snap.playerId);
 
-      const sig = `${snap.vehicleId}|${snap.colorId}|${snap.rimColorId}|${snap.decalId}|${idx}`;
+      const sig = `${snap.vehicleId}|${snap.colorId}|${snap.finishId}|${snap.rimStyleId}|${snap.rimColorId}|${snap.caliperColorId}|${snap.spoilerId}|${snap.decalId}|${snap.windowTintId}|${idx}`;
       const existing = this.cars.get(snap.playerId);
 
       if (!existing || existing.setupSignature !== sig) {
@@ -333,8 +333,13 @@ export class Racing3DRenderer {
         const handles = buildRealisticCarMesh({
           vehicleId: snap.vehicleId,
           colorId: snap.colorId,
+          finishId: snap.finishId,
+          rimStyleId: snap.rimStyleId,
           rimColorId: snap.rimColorId,
+          caliperColorId: snap.caliperColorId,
+          spoilerId: snap.spoilerId,
           decalId: snap.decalId,
+          windowTintId: snap.windowTintId,
           raceNumber: idx + 1,
           castShadow: !this.isSoftwareGl && this.quality !== 'bajo',
         });

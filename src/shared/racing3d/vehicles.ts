@@ -1,8 +1,13 @@
 import type {
+  Racing3DCaliperColorId,
   Racing3DColorId,
   Racing3DDecalId,
+  Racing3DPaintFinishId,
   Racing3DRimColorId,
+  Racing3DRimStyleId,
+  Racing3DSpoilerId,
   Racing3DVehicleId,
+  Racing3DWindowTintId,
 } from './types.ts';
 
 export type VehicleBodyArchetype =
@@ -472,25 +477,135 @@ export interface Racing3DColorOption {
   id: Racing3DColorId;
   name: string;
   hex: string;
-  metalness: number;
-  roughness: number;
 }
 
 export const RACING3D_COLORS: readonly Racing3DColorOption[] = [
-  { id: 'rojo-corsa', name: 'Rojo Corsa', hex: '#EF4444', metalness: 0.65, roughness: 0.22 },
-  { id: 'azul-cobalto', name: 'Azul Cobalto', hex: '#2563EB', metalness: 0.72, roughness: 0.2 },
-  { id: 'amarillo-solar', name: 'Amarillo Solar', hex: '#FACC15', metalness: 0.5, roughness: 0.22 },
-  { id: 'verde-esmeralda', name: 'Verde Racing', hex: '#10B981', metalness: 0.68, roughness: 0.22 },
-  { id: 'naranja-magma', name: 'Naranja Magma', hex: '#F97316', metalness: 0.62, roughness: 0.22 },
-  { id: 'violeta-neon', name: 'Violeta Púrpura', hex: '#8B5CF6', metalness: 0.74, roughness: 0.2 },
-  { id: 'blanco-perla', name: 'Blanco Perla', hex: '#F1F5F9', metalness: 0.4, roughness: 0.18 },
-  { id: 'grafito-mate', name: 'Grafito Mate', hex: '#334155', metalness: 0.55, roughness: 0.55 },
-  { id: 'cian-electrico', name: 'Cian Eléctrico', hex: '#06B6D4', metalness: 0.7, roughness: 0.2 },
-  { id: 'magenta-turbo', name: 'Magenta Turbo', hex: '#EC4899', metalness: 0.68, roughness: 0.22 },
+  { id: 'rojo-corsa', name: 'Rojo Corsa', hex: '#EF4444' },
+  { id: 'bordo-profundo', name: 'Bordó Profundo', hex: '#881337' },
+  { id: 'azul-cobalto', name: 'Azul Cobalto', hex: '#2563EB' },
+  { id: 'azul-electrico', name: 'Azul Eléctrico', hex: '#0284C7' },
+  { id: 'celeste-glaciar', name: 'Celeste Glaciar', hex: '#38BDF8' },
+  { id: 'verde-racing', name: 'Verde Racing', hex: '#15803D' },
+  { id: 'verde-esmeralda', name: 'Verde Esmeralda', hex: '#10B981' },
+  { id: 'amarillo-solar', name: 'Amarillo Solar', hex: '#FACC15' },
+  { id: 'naranja-magma', name: 'Naranja Magma', hex: '#F97316' },
+  { id: 'blanco-perla', name: 'Blanco Perla', hex: '#F8FAFC' },
+  { id: 'negro-obsidiana', name: 'Negro Obsidiana', hex: '#090B10' },
+  { id: 'grafito-mate', name: 'Grafito', hex: '#334155' },
+  { id: 'plateado-mercurio', name: 'Plateado Mercurio', hex: '#CBD5E1' },
+  { id: 'violeta-neon', name: 'Violeta Neón', hex: '#8B5CF6' },
+  { id: 'rosa-fucsia', name: 'Rosa Fucsia', hex: '#EC4899' },
+  { id: 'dorado-puro', name: 'Dorado Puro', hex: '#F59E0B' },
+  { id: 'cian-electrico', name: 'Cian Eléctrico', hex: '#06B6D4' },
+  { id: 'magenta-turbo', name: 'Magenta Turbo', hex: '#D946EF' },
 ] as const;
 
 export function getRacing3DColorById(id: Racing3DColorId): Racing3DColorOption {
   return RACING3D_COLORS.find((c) => c.id === id) ?? RACING3D_COLORS[0];
+}
+
+export interface Racing3DPaintFinishOption {
+  id: Racing3DPaintFinishId;
+  name: string;
+  description: string;
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  sheen?: number;
+  iridescence?: number;
+}
+
+export const RACING3D_FINISHES: readonly Racing3DPaintFinishOption[] = [
+  {
+    id: 'brillante',
+    name: 'Brillante',
+    description: 'Laca de alto brillo con capa transparente reflectiva profunda.',
+    metalness: 0.15,
+    roughness: 0.12,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+  },
+  {
+    id: 'mate',
+    name: 'Mate',
+    description: 'Superficie sedosa antideslumbrante de competición.',
+    metalness: 0.1,
+    roughness: 0.68,
+    clearcoat: 0,
+    clearcoatRoughness: 0.1,
+  },
+  {
+    id: 'metalizado',
+    name: 'Metalizado',
+    description: 'Partículas de aluminio brillante bajo esmalte cristalino.',
+    metalness: 0.82,
+    roughness: 0.22,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.08,
+  },
+  {
+    id: 'perlado',
+    name: 'Perlado',
+    description: 'Tonalidades multicapa con reflejos nacarados de ángulo variable.',
+    metalness: 0.35,
+    roughness: 0.18,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    sheen: 0.85,
+  },
+  {
+    id: 'cromado',
+    name: 'Cromado',
+    description: 'Espejo puro reflectivo de máxima reflectancia lumínica.',
+    metalness: 0.98,
+    roughness: 0.08,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+  },
+  {
+    id: 'satinado',
+    name: 'Satinado',
+    description: 'Textura suave sedosa con brillo aterciopelado intermedio.',
+    metalness: 0.45,
+    roughness: 0.38,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.12,
+  },
+  {
+    id: 'iridiscente',
+    name: 'Iridiscente',
+    description: 'Pigmento camaleónico tornasolado que muta con la luz.',
+    metalness: 0.5,
+    roughness: 0.16,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    iridescence: 1.0,
+  },
+] as const;
+
+export function getRacing3DFinishById(id: Racing3DPaintFinishId): Racing3DPaintFinishOption {
+  return RACING3D_FINISHES.find((f) => f.id === id) ?? RACING3D_FINISHES[0];
+}
+
+export interface Racing3DRimStyleOption {
+  id: Racing3DRimStyleId;
+  name: string;
+  description: string;
+  spokeCount: number;
+}
+
+export const RACING3D_RIM_STYLES: readonly Racing3DRimStyleOption[] = [
+  { id: 'multirradio', name: 'Multirradio Sport', description: '10 radios ultrafinos de alta rigidez torsional.', spokeCount: 10 },
+  { id: 'cinco-radios', name: '5 Radios Star', description: 'Diseño clásico deportivo de 5 radios en estrella.', spokeCount: 5 },
+  { id: 'agresiva-estrella', name: 'V-Spoke Cóncava', description: 'Radios bífidos agresivos con centro embutido.', spokeCount: 6 },
+  { id: 'competicion-gt', name: 'GT Turbofan', description: 'Aro aerodinámico de refrigeración de frenos de pista.', spokeCount: 12 },
+  { id: 'clasica-dish', name: 'Deep Dish Muscle', description: 'Garganta profunda con aro escalonado clásico.', spokeCount: 5 },
+  { id: 'futurista-aero', name: 'Aero Cyber Blade', description: 'Aspas asimétricas de flujo laminar aerodinámico.', spokeCount: 3 },
+] as const;
+
+export function getRacing3DRimStyleById(id: Racing3DRimStyleId): Racing3DRimStyleOption {
+  return RACING3D_RIM_STYLES.find((r) => r.id === id) ?? RACING3D_RIM_STYLES[0];
 }
 
 export interface Racing3DRimOption {
@@ -502,26 +617,92 @@ export interface Racing3DRimOption {
 }
 
 export const RACING3D_RIM_COLORS: readonly Racing3DRimOption[] = [
-  { id: 'cromo', name: 'Cromo Plata', hex: '#E2E8F0', metalness: 0.92, roughness: 0.16 },
-  { id: 'negro-mate', name: 'Negro Mate', hex: '#1E293B', metalness: 0.45, roughness: 0.62 },
+  { id: 'cromo', name: 'Cromo Plata', hex: '#E2E8F0', metalness: 0.94, roughness: 0.14 },
+  { id: 'negro-mate', name: 'Negro Mate', hex: '#18181B', metalness: 0.4, roughness: 0.65 },
   { id: 'dorado', name: 'Dorado Racing', hex: '#EAB308', metalness: 0.88, roughness: 0.22 },
   { id: 'titanio', name: 'Titanio', hex: '#94A3B8', metalness: 0.85, roughness: 0.26 },
-  { id: 'bronce', name: 'Bronce Oscuro', hex: '#B45309', metalness: 0.82, roughness: 0.28 },
+  { id: 'bronce', name: 'Bronce Oscuro', hex: '#B45309', metalness: 0.84, roughness: 0.28 },
+  { id: 'blanco-nieve', name: 'Blanco Competición', hex: '#F8FAFC', metalness: 0.2, roughness: 0.35 },
+  { id: 'rojo-anodizado', name: 'Rojo Anodizado', hex: '#DC2626', metalness: 0.82, roughness: 0.24 },
 ] as const;
 
 export function getRacing3DRimById(id: Racing3DRimColorId): Racing3DRimOption {
   return RACING3D_RIM_COLORS.find((r) => r.id === id) ?? RACING3D_RIM_COLORS[0];
 }
 
+export interface Racing3DCaliperOption {
+  id: Racing3DCaliperColorId;
+  name: string;
+  hex: string;
+}
+
+export const RACING3D_CALIPERS: readonly Racing3DCaliperOption[] = [
+  { id: 'rojo', name: 'Rojo Racing', hex: '#EF4444' },
+  { id: 'amarillo', name: 'Amarillo Ácido', hex: '#FACC15' },
+  { id: 'azul', name: 'Azul Sport', hex: '#0284C7' },
+  { id: 'verde', name: 'Verde Lima', hex: '#10B981' },
+  { id: 'cromo', name: 'Cromo Espejo', hex: '#E2E8F0' },
+  { id: 'negro', name: 'Negro Sigilo', hex: '#18181B' },
+] as const;
+
+export function getRacing3DCaliperById(id: Racing3DCaliperColorId): Racing3DCaliperOption {
+  return RACING3D_CALIPERS.find((c) => c.id === id) ?? RACING3D_CALIPERS[0];
+}
+
+export interface Racing3DSpoilerOption {
+  id: Racing3DSpoilerId;
+  name: string;
+  description: string;
+}
+
+export const RACING3D_SPOILERS: readonly Racing3DSpoilerOption[] = [
+  { id: 'serie', name: 'Serie Original', description: 'Alerón diseñado a medida según el chasis de fábrica.' },
+  { id: 'lip', name: 'Lip Deportivo', description: 'Extensión discreta integrada sobre la tapa de baúl.' },
+  { id: 'gt_ala', name: 'Ala GT de Carbono', description: 'Gran alerón con pilares de soporte y derivas laterales.' },
+  { id: 'cola_pato', name: 'Ducktail Clásico', description: 'Curva ascendente muscular estilo retro de competición.' },
+  { id: 'aleta_tiburon', name: 'Aleta Central', description: 'Aleta vertical central estilo prototipo LMP1 de resistencia.' },
+  { id: 'sin_aleron', name: 'Sin Alerón (Clean)', description: 'Línea limpia y pura sin apéndices posteriores.' },
+] as const;
+
+export function getRacing3DSpoilerById(id: Racing3DSpoilerId): Racing3DSpoilerOption {
+  return RACING3D_SPOILERS.find((s) => s.id === id) ?? RACING3D_SPOILERS[0];
+}
+
 export interface Racing3DDecalOption {
   id: Racing3DDecalId;
   name: string;
+  description: string;
 }
 
 export const RACING3D_DECALS: readonly Racing3DDecalOption[] = [
-  { id: 'ninguna', name: 'Limpia' },
-  { id: 'franja-doble', name: 'Franja GT' },
-  { id: 'lateral-gt', name: 'Línea Lateral' },
-  { id: 'numero-pro', name: 'Dorsal Pro' },
-  { id: 'techo-oscuro', name: 'Techo Carbono' },
+  { id: 'ninguna', name: 'Limpia', description: 'Pintura uniforme sin adhesivos.' },
+  { id: 'franja-doble', name: 'Doble Franja GT', description: 'Dos franjas longitudinales continuas sobre capó y baúl.' },
+  { id: 'lateral-gt', name: 'Línea Lateral GT', description: 'Franja inferior que recorre ambos laterales entre ruedas.' },
+  { id: 'numero-pro', name: 'Dorsal Oficial', description: 'Círculo de competición con número en capó.' },
+  { id: 'geometria-cyber', name: 'Gráficos Cyber', description: 'Patrón angular de líneas vectoriales geométricas.' },
+  { id: 'capo-carbono', name: 'Capó Carbono', description: 'Capó frontal acabado en fibra de carbono oscura contrastante.' },
+  { id: 'techo-oscuro', name: 'Techo Bicolor', description: 'Techo en negro contraste para perfil más bajo.' },
 ] as const;
+
+export function getRacing3DDecalById(id: Racing3DDecalId): Racing3DDecalOption {
+  return RACING3D_DECALS.find((d) => d.id === id) ?? RACING3D_DECALS[0];
+}
+
+export interface Racing3DWindowTintOption {
+  id: Racing3DWindowTintId;
+  name: string;
+  hex: string;
+  opacity: number;
+}
+
+export const RACING3D_WINDOW_TINTS: readonly Racing3DWindowTintOption[] = [
+  { id: 'oscuro', name: 'Ahumado Oscuro 5%', hex: '#090B10', opacity: 0.94 },
+  { id: 'claro', name: 'Cristal Suave 35%', hex: '#334155', opacity: 0.72 },
+  { id: 'azul', name: 'Polar Azul', hex: '#0369A1', opacity: 0.82 },
+  { id: 'ambar', name: 'Ámbar Vintage', hex: '#B45309', opacity: 0.8 },
+  { id: 'camaleon', name: 'Tornasol Violeta', hex: '#7C3AED', opacity: 0.86 },
+] as const;
+
+export function getRacing3DWindowTintById(id: Racing3DWindowTintId): Racing3DWindowTintOption {
+  return RACING3D_WINDOW_TINTS.find((w) => w.id === id) ?? RACING3D_WINDOW_TINTS[0];
+}

@@ -12,27 +12,37 @@ import {
   DEFAULT_RACING3D_CONFIG,
   type Racing3DColorId,
   type Racing3DDecalId,
+  type Racing3DCaliperColorId,
   type Racing3DEventNotice,
   type Racing3DFrameState,
   type Racing3DGraphicsQuality,
   type Racing3DInputPayload,
   type Racing3DLapCount,
   type Racing3DMatchPhase,
+  type Racing3DPaintFinishId,
   type Racing3DPlayerSetup,
   type Racing3DPublicState,
   type Racing3DRaceConfig,
   type Racing3DRimColorId,
+  type Racing3DRimStyleId,
+  type Racing3DSpoilerId,
   type Racing3DStandingRow,
   type Racing3DTrackId,
   type Racing3DVehicleId,
+  type Racing3DWindowTintId,
 } from '../src/shared/racing3d/types.ts';
 import {
   getRacing3DColorById,
   getRacing3DVehicleById,
+  RACING3D_CALIPERS,
   RACING3D_COLORS,
   RACING3D_DECALS,
+  RACING3D_FINISHES,
   RACING3D_RIM_COLORS,
+  RACING3D_RIM_STYLES,
+  RACING3D_SPOILERS,
   RACING3D_VEHICLES,
+  RACING3D_WINDOW_TINTS,
 } from '../src/shared/racing3d/vehicles.ts';
 import type { Player } from '../src/shared/types.ts';
 
@@ -55,7 +65,7 @@ const LOBBY_TO_RACING_COLOR: Record<string, Racing3DColorId> = {
   violet: 'violeta-neon',
   orange: 'naranja-magma',
   teal: 'cian-electrico',
-  lime: 'verde-esmeralda',
+  lime: 'verde-racing',
 };
 
 interface InternalSetup {
@@ -66,8 +76,13 @@ interface InternalSetup {
   connected: boolean;
   vehicleId: Racing3DVehicleId;
   colorId: Racing3DColorId;
+  finishId: Racing3DPaintFinishId;
+  rimStyleId: Racing3DRimStyleId;
   rimColorId: Racing3DRimColorId;
+  caliperColorId: Racing3DCaliperColorId;
+  spoilerId: Racing3DSpoilerId;
   decalId: Racing3DDecalId;
+  windowTintId: Racing3DWindowTintId;
   ready: boolean;
 }
 
@@ -147,8 +162,13 @@ export class Racing3dMatchEngine {
           connected: p.connected,
           vehicleId: vehicle.id,
           colorId: preferredColor,
+          finishId: 'metalizado',
+          rimStyleId: 'cinco-radios',
           rimColorId: RACING3D_RIM_COLORS[idx % RACING3D_RIM_COLORS.length].id,
+          caliperColorId: 'rojo',
+          spoilerId: 'serie',
           decalId: idx % 2 === 0 ? 'franja-doble' : 'ninguna',
+          windowTintId: 'oscuro',
           ready: false,
         });
       }
@@ -185,8 +205,13 @@ export class Racing3dMatchEngine {
     payload: {
       vehicleId?: Racing3DVehicleId;
       colorId?: Racing3DColorId;
+      finishId?: Racing3DPaintFinishId;
+      rimStyleId?: Racing3DRimStyleId;
       rimColorId?: Racing3DRimColorId;
+      caliperColorId?: Racing3DCaliperColorId;
+      spoilerId?: Racing3DSpoilerId;
       decalId?: Racing3DDecalId;
+      windowTintId?: Racing3DWindowTintId;
       ready?: boolean;
     },
   ): { ok: true } | { ok: false; error: string } {
@@ -214,6 +239,20 @@ export class Racing3dMatchEngine {
       setup.colorId = foundColor.id;
     }
 
+    if (payload.finishId) {
+      const foundFinish = RACING3D_FINISHES.find((f) => f.id === payload.finishId);
+      if (foundFinish) {
+        setup.finishId = foundFinish.id;
+      }
+    }
+
+    if (payload.rimStyleId) {
+      const foundStyle = RACING3D_RIM_STYLES.find((s) => s.id === payload.rimStyleId);
+      if (foundStyle) {
+        setup.rimStyleId = foundStyle.id;
+      }
+    }
+
     if (payload.rimColorId) {
       const foundRim = RACING3D_RIM_COLORS.find((r) => r.id === payload.rimColorId);
       if (!foundRim) {
@@ -222,12 +261,33 @@ export class Racing3dMatchEngine {
       setup.rimColorId = foundRim.id;
     }
 
+    if (payload.caliperColorId) {
+      const foundCaliper = RACING3D_CALIPERS.find((c) => c.id === payload.caliperColorId);
+      if (foundCaliper) {
+        setup.caliperColorId = foundCaliper.id;
+      }
+    }
+
+    if (payload.spoilerId) {
+      const foundSpoiler = RACING3D_SPOILERS.find((s) => s.id === payload.spoilerId);
+      if (foundSpoiler) {
+        setup.spoilerId = foundSpoiler.id;
+      }
+    }
+
     if (payload.decalId) {
       const foundDecal = RACING3D_DECALS.find((d) => d.id === payload.decalId);
       if (!foundDecal) {
         return { ok: false, error: 'La calcomanía elegida no es válida.' };
       }
       setup.decalId = foundDecal.id;
+    }
+
+    if (payload.windowTintId) {
+      const foundTint = RACING3D_WINDOW_TINTS.find((t) => t.id === payload.windowTintId);
+      if (foundTint) {
+        setup.windowTintId = foundTint.id;
+      }
     }
 
     if (typeof payload.ready === 'boolean') {
@@ -297,8 +357,13 @@ export class Racing3dMatchEngine {
         vehicleId: s.vehicleId,
         colorId: s.colorId,
         colorHex: getRacing3DColorById(s.colorId).hex,
+        finishId: s.finishId,
+        rimStyleId: s.rimStyleId,
         rimColorId: s.rimColorId,
+        caliperColorId: s.caliperColorId,
+        spoilerId: s.spoilerId,
         decalId: s.decalId,
+        windowTintId: s.windowTintId,
         slotIndex,
         track,
       }),
@@ -384,8 +449,13 @@ export class Racing3dMatchEngine {
       vehicleId: s.vehicleId,
       colorId: s.colorId,
       colorHex: getRacing3DColorById(s.colorId).hex,
+      finishId: s.finishId,
+      rimStyleId: s.rimStyleId,
       rimColorId: s.rimColorId,
+      caliperColorId: s.caliperColorId,
+      spoilerId: s.spoilerId,
       decalId: s.decalId,
+      windowTintId: s.windowTintId,
       ready: s.ready,
     }));
 
@@ -534,8 +604,13 @@ export class Racing3dMatchEngine {
         vehicleId: car.vehicleId,
         colorId: car.colorId,
         colorHex: car.colorHex,
+        finishId: car.finishId,
+        rimStyleId: car.rimStyleId,
         rimColorId: car.rimColorId,
+        caliperColorId: car.caliperColorId,
+        spoilerId: car.spoilerId,
         decalId: car.decalId,
+        windowTintId: car.windowTintId,
         rank: index + 1,
         finished: car.finished,
         finishTimeMs: car.finishTimeMs,
