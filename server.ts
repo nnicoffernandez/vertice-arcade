@@ -68,6 +68,12 @@ async function startServer(): Promise<void> {
     onDrawStrokeEnd: (roomCode, payload) => {
       io.to(roomCode).emit('draw:strokeEnd', payload);
     },
+    onRacing3dStateUpdated: (roomCode, racing3d) => {
+      io.to(roomCode).emit('racing3d:state', racing3d);
+    },
+    onRacing3dFrameUpdated: (roomCode, frame) => {
+      io.to(roomCode).emit('racing3d:frame', frame);
+    },
     onRoomExpired: (closedCode, playerSocketIds) => {
       for (const targetId of playerSocketIds) {
         const targetSocket = io.sockets.sockets.get(targetId);

@@ -9,6 +9,22 @@ import type { GameCatalogItem } from './types.ts';
  */
 export const GAME_REGISTRY: readonly GameCatalogItem[] = [
   {
+    id: 'vertice-racing',
+    title: 'Vértice Racing 3D',
+    genre: 'carreras',
+    genreLabel: 'Carreras 3D Arcade',
+    description:
+      'El juego estrella de Vértice Arcade: 8 autos reales estilizados en 3D, 5 circuitos con desniveles y túneles, derrape, turbo y pantalla dividida real para 1 a 8 jugadores.',
+    minPlayers: 1,
+    maxPlayers: 8,
+    durationLabel: '3–6 min por carrera',
+    coverImage: '/src/assets/images/vertice_racing_3d_cover_1797361781605.jpg',
+    accentHex: '#06B6D4',
+    controlLayout: 'KART_HORIZONTAL',
+    controlSummary: 'Volante táctil de precisión, acelerador, freno/reversa, derrape con mini-turbo, nitro recargable y recuperación.',
+    availability: 'PLAYABLE',
+  },
+  {
     id: 'apex-karts',
     title: 'Vértice Karts',
     genre: 'carreras',

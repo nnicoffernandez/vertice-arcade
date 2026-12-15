@@ -66,6 +66,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         if (kartsFrame) {
           socket.emit('karts:frame', kartsFrame);
         }
+        const racing3dFrame = roomManager.getRacing3dFrameForRoom(result.room.code);
+        if (racing3dFrame) {
+          socket.emit('racing3d:frame', racing3dFrame);
+        }
         const drawCanvas = roomManager.getDrawCanvasSyncForRoom(result.room.code);
         if (drawCanvas) {
           socket.emit('draw:canvasSync', drawCanvas);
@@ -118,6 +122,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         const kartsFrame = roomManager.getKartsFrameForRoom(result.room.code);
         if (kartsFrame) {
           socket.emit('karts:frame', kartsFrame);
+        }
+        const racing3dFrame = roomManager.getRacing3dFrameForRoom(result.room.code);
+        if (racing3dFrame) {
+          socket.emit('racing3d:frame', racing3dFrame);
         }
         const geoPin = roomManager.getGeoPlayerPinForSocket(socket.id);
         if (geoPin) {
@@ -174,6 +182,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         const kartsFrame = roomManager.getKartsFrameForRoom(result.room.code);
         if (kartsFrame) {
           socket.emit('karts:frame', kartsFrame);
+        }
+        const racing3dFrame = roomManager.getRacing3dFrameForRoom(result.room.code);
+        if (racing3dFrame) {
+          socket.emit('racing3d:frame', racing3dFrame);
         }
         const geoPin = roomManager.getGeoPlayerPinForSocket(socket.id);
         if (geoPin) {
@@ -244,6 +256,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('karts:state', result.room.karts);
       io.to(result.room.code).emit('geo:state', result.room.geo);
       io.to(result.room.code).emit('draw:state', result.room.draw);
+      io.to(result.room.code).emit('racing3d:state', result.room.racing3d);
     });
 
     socket.on('host:returnToLobby', (callback) => {
@@ -259,6 +272,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('geo:state', null);
       io.to(result.room.code).emit('draw:state', null);
       io.to(result.room.code).emit('draw:privateState', null);
+      io.to(result.room.code).emit('racing3d:state', null);
       io.to(result.room.code).emit('room:state', result.room);
     });
 
@@ -423,6 +437,33 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
     socket.on('draw:playAgain', (payload, callback) => {
       const result = roomManager.playDrawAgain(socket.id, payload?.keepSettings ?? true);
       callback(result);
+    });
+
+    socket.on('racing3d:updateSetup', (payload, callback) => {
+      const result = roomManager.updateRacing3dSetup(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('racing3d:updateConfig', (payload, callback) => {
+      const result = roomManager.updateRacing3dConfig(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('racing3d:startRace', (callback) => {
+      const result = roomManager.startRacing3dRace(socket.id);
+      callback(result);
+    });
+
+    socket.on('racing3d:playAgain', (payload, callback) => {
+      const result = roomManager.playRacing3dAgain(socket.id, payload?.keepSettings ?? true);
+      callback(result);
+    });
+
+    socket.on('racing3d:input', (payload) => {
+      if (!payload || typeof payload !== 'object') {
+        return;
+      }
+      roomManager.receiveRacing3dInput(socket.id, payload);
     });
 
     socket.on('host:transferHost', (payload, callback) => {

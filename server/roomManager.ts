@@ -26,6 +26,16 @@ import type {
   KartRaceConfig,
   KartVehicleId,
 } from '../src/shared/karts/types.ts';
+import type {
+  Racing3DColorId,
+  Racing3DDecalId,
+  Racing3DFrameState,
+  Racing3DInputPayload,
+  Racing3DPublicState,
+  Racing3DRaceConfig,
+  Racing3DRimColorId,
+  Racing3DVehicleId,
+} from '../src/shared/racing3d/types.ts';
 import type { TriviaConfig, TriviaPublicState } from '../src/shared/triviaTypes.ts';
 import {
   DEFAULT_PLAYER_GRACE_MS,
@@ -43,6 +53,7 @@ import {
 import { DrawMatchEngine, type DrawTimingOptions } from './drawEngine.ts';
 import { GeoMatchEngine, type GeoTimingOptions } from './geoEngine.ts';
 import { KartMatchEngine, type KartsTimingOptions } from './kartsEngine.ts';
+import { Racing3dMatchEngine, type Racing3dTimingOptions } from './racing3dEngine.ts';
 import { TriviaMatchEngine, type TriviaTimingOptions } from './triviaEngine.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -70,6 +81,7 @@ interface InternalRoom {
   kartsEngine: KartMatchEngine | null;
   geoEngine: GeoMatchEngine | null;
   drawEngine: DrawMatchEngine | null;
+  racing3dEngine: Racing3dMatchEngine | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   controlSnapshots: Map<string, PlayerControlSnapshot>;
@@ -82,6 +94,7 @@ export interface RoomManagerOptions {
   kartsTimings?: KartsTimingOptions;
   geoTimings?: GeoTimingOptions;
   drawTimings?: DrawTimingOptions;
+  racing3dTimings?: Racing3dTimingOptions;
   onRoomUpdated?: (room: RoomState) => void;
   onControlSnapshotsUpdated?: (roomCode: string, snapshots: PlayerControlSnapshot[]) => void;
   onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
@@ -94,6 +107,8 @@ export interface RoomManagerOptions {
   onDrawStrokeStart?: (roomCode: string, payload: DrawStrokeStartBroadcast) => void;
   onDrawStrokeAppend?: (roomCode: string, payload: DrawStrokeAppendBroadcast) => void;
   onDrawStrokeEnd?: (roomCode: string, payload: DrawStrokeEndBroadcast) => void;
+  onRacing3dStateUpdated?: (roomCode: string, racing3d: Racing3DPublicState | null) => void;
+  onRacing3dFrameUpdated?: (roomCode: string, frame: Racing3DFrameState) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
@@ -109,6 +124,7 @@ export class RoomManager {
   private readonly kartsTimings?: KartsTimingOptions;
   private readonly geoTimings?: GeoTimingOptions;
   private readonly drawTimings?: DrawTimingOptions;
+  private readonly racing3dTimings?: Racing3dTimingOptions;
   private readonly onRoomUpdated?: (room: RoomState) => void;
   private readonly onControlSnapshotsUpdated?: (
     roomCode: string,
@@ -130,6 +146,11 @@ export class RoomManager {
     payload: DrawStrokeAppendBroadcast,
   ) => void;
   private readonly onDrawStrokeEnd?: (roomCode: string, payload: DrawStrokeEndBroadcast) => void;
+  private readonly onRacing3dStateUpdated?: (
+    roomCode: string,
+    racing3d: Racing3DPublicState | null,
+  ) => void;
+  private readonly onRacing3dFrameUpdated?: (roomCode: string, frame: Racing3DFrameState) => void;
   private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
   constructor(options: RoomManagerOptions = {}) {
@@ -139,6 +160,7 @@ export class RoomManager {
     this.kartsTimings = options.kartsTimings;
     this.geoTimings = options.geoTimings;
     this.drawTimings = options.drawTimings;
+    this.racing3dTimings = options.racing3dTimings;
     this.onRoomUpdated = options.onRoomUpdated;
     this.onControlSnapshotsUpdated = options.onControlSnapshotsUpdated;
     this.onTriviaStateUpdated = options.onTriviaStateUpdated;
@@ -151,6 +173,8 @@ export class RoomManager {
     this.onDrawStrokeStart = options.onDrawStrokeStart;
     this.onDrawStrokeAppend = options.onDrawStrokeAppend;
     this.onDrawStrokeEnd = options.onDrawStrokeEnd;
+    this.onRacing3dStateUpdated = options.onRacing3dStateUpdated;
+    this.onRacing3dFrameUpdated = options.onRacing3dFrameUpdated;
     this.onRoomExpired = options.onRoomExpired;
   }
 
@@ -173,7 +197,7 @@ export class RoomManager {
       locked: false,
       status: 'LOBBY',
       createdAt: Date.now(),
-      selectedGameId: 'mente-maestra',
+      selectedGameId: 'vertice-racing',
       activeGameId: null,
       activeControlTestLayout: null,
       usedTriviaQuestionIds: new Set(),
@@ -183,6 +207,7 @@ export class RoomManager {
       kartsEngine: null,
       geoEngine: null,
       drawEngine: null,
+      racing3dEngine: null,
       players: [],
       playerDisconnectTimers: new Map(),
       controlSnapshots: new Map(),
@@ -315,6 +340,7 @@ export class RoomManager {
         room.kartsEngine?.syncPlayers(room.players);
         room.geoEngine?.syncPlayers(room.players);
         room.drawEngine?.syncPlayers(room.players);
+        room.racing3dEngine?.syncPlayers(room.players);
 
         return {
           ok: true,
@@ -378,6 +404,7 @@ export class RoomManager {
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -478,6 +505,7 @@ export class RoomManager {
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -508,6 +536,7 @@ export class RoomManager {
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
     return {
       ok: true,
       room: this.toPublicRoomState(room),
@@ -544,6 +573,7 @@ export class RoomManager {
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -606,6 +636,8 @@ export class RoomManager {
     room.geoEngine = null;
     room.drawEngine?.dispose();
     room.drawEngine = null;
+    room.racing3dEngine?.dispose();
+    room.racing3dEngine = null;
     room.activeControlTestLayout = null;
     room.controlSnapshots.clear();
     room.selectedGameId = game.id;
@@ -738,6 +770,33 @@ export class RoomManager {
           this.onDrawStrokeEnd?.(room.code, payload);
         },
       });
+    } else if (game.id === 'vertice-racing') {
+      room.racing3dEngine = new Racing3dMatchEngine({
+        players: room.players,
+        timings: this.racing3dTimings,
+        onStateChanged: (racing3dState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-racing') {
+            return;
+          }
+          room.status = racing3dState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
+          this.onRacing3dStateUpdated?.(room.code, racing3dState);
+          if (racing3dState.phase === 'PODIUM') {
+            for (const p of room.players) {
+              const standing = racing3dState.standings.find((s) => s.playerId === p.id);
+              if (standing) {
+                p.score = Math.max(20, (9 - standing.rank) * 120);
+              }
+            }
+            this.onRoomUpdated?.(this.toPublicRoomState(room));
+          }
+        },
+        onFrameTick: (frame) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-racing') {
+            return;
+          }
+          this.onRacing3dFrameUpdated?.(room.code, frame);
+        },
+      });
     }
 
     return {
@@ -761,6 +820,8 @@ export class RoomManager {
     room.geoEngine = null;
     room.drawEngine?.dispose();
     room.drawEngine = null;
+    room.racing3dEngine?.dispose();
+    room.racing3dEngine = null;
     room.activeGameId = null;
     room.status = 'LOBBY';
 
@@ -898,6 +959,83 @@ export class RoomManager {
   getKartsFrameForRoom(code: string): KartFrameState | null {
     const room = this.rooms.get(code.trim().toUpperCase());
     return room?.kartsEngine ? room.kartsEngine.getFrameState() : null;
+  }
+
+  updateRacing3dSetup(
+    socketId: string,
+    payload: {
+      vehicleId?: Racing3DVehicleId;
+      colorId?: Racing3DColorId;
+      rimColorId?: Racing3DRimColorId;
+      decalId?: Racing3DDecalId;
+      ready?: boolean;
+    },
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return context;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-racing' || !room.racing3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Racing 3D no está abierta.' };
+    }
+    return room.racing3dEngine.updatePlayerSetup(player.id, payload);
+  }
+
+  updateRacing3dConfig(
+    socketId: string,
+    partial: Partial<Racing3DRaceConfig>,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-racing' || !auth.room.racing3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Racing 3D no está abierta.' };
+    }
+    return auth.room.racing3dEngine.updateConfig(partial);
+  }
+
+  startRacing3dRace(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-racing' || !auth.room.racing3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Racing 3D no está abierta.' };
+    }
+    return auth.room.racing3dEngine.startRace();
+  }
+
+  playRacing3dAgain(
+    socketId: string,
+    keepSettings = true,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-racing' || !auth.room.racing3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Racing 3D no está abierta.' };
+    }
+    return auth.room.racing3dEngine.playAgain(keepSettings);
+  }
+
+  receiveRacing3dInput(socketId: string, payload: Racing3DInputPayload): boolean {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) {
+      return false;
+    }
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-racing' || !room.racing3dEngine) {
+      return false;
+    }
+    return room.racing3dEngine.receiveInput(player.id, payload);
+  }
+
+  getRacing3dFrameForRoom(code: string): Racing3DFrameState | null {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    return room?.racing3dEngine ? room.racing3dEngine.getFrameState() : null;
   }
 
   updateGeoConfig(
@@ -1247,6 +1385,7 @@ export class RoomManager {
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
 
     return {
       ok: true,
@@ -1511,6 +1650,7 @@ export class RoomManager {
       currentRoom.kartsEngine?.syncPlayers(currentRoom.players);
       currentRoom.geoEngine?.syncPlayers(currentRoom.players);
       currentRoom.drawEngine?.syncPlayers(currentRoom.players);
+      currentRoom.racing3dEngine?.syncPlayers(currentRoom.players);
 
       this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
       if (removedSnapshot) {
@@ -1526,6 +1666,7 @@ export class RoomManager {
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
 
     return { updatedRoom: this.toPublicRoomState(room) };
   }
@@ -1579,6 +1720,7 @@ export class RoomManager {
     room.kartsEngine?.syncPlayers(room.players);
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
 
     return {
       updatedRoom: this.toPublicRoomState(room),
@@ -1603,6 +1745,8 @@ export class RoomManager {
       room.geoEngine = null;
       room.drawEngine?.dispose();
       room.drawEngine = null;
+      room.racing3dEngine?.dispose();
+      room.racing3dEngine = null;
       if (room.tvDisconnectTimer) {
         clearTimeout(room.tvDisconnectTimer);
       }
@@ -1624,6 +1768,8 @@ export class RoomManager {
     room.geoEngine = null;
     room.drawEngine?.dispose();
     room.drawEngine = null;
+    room.racing3dEngine?.dispose();
+    room.racing3dEngine = null;
     if (room.tvDisconnectTimer) {
       clearTimeout(room.tvDisconnectTimer);
       room.tvDisconnectTimer = null;
@@ -1810,6 +1956,7 @@ export class RoomManager {
       karts: room.kartsEngine ? room.kartsEngine.getPublicState() : null,
       geo: room.geoEngine ? room.geoEngine.getPublicState() : null,
       draw: room.drawEngine ? room.drawEngine.getPublicState() : null,
+      racing3d: room.racing3dEngine ? room.racing3dEngine.getPublicState() : null,
       tvConnected: room.tvConnected,
       locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,

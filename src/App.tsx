@@ -3,6 +3,7 @@ import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
 import { DrawGameController } from './components/controllers/DrawGameController.tsx';
 import { GeoGameController } from './components/controllers/GeoGameController.tsx';
 import { KartsGameController } from './components/controllers/KartsGameController.tsx';
+import { Racing3DGameController } from './components/controllers/Racing3DGameController.tsx';
 import { TriviaGameController } from './components/controllers/TriviaGameController.tsx';
 import type { DrawCanvasClientEvent } from './components/draw/DrawCanvas.tsx';
 import {
@@ -41,6 +42,16 @@ import type {
   KartRaceConfig,
   KartVehicleId,
 } from './shared/karts/types.ts';
+import type {
+  Racing3DColorId,
+  Racing3DDecalId,
+  Racing3DFrameState,
+  Racing3DInputPayload,
+  Racing3DPublicState,
+  Racing3DRaceConfig,
+  Racing3DRimColorId,
+  Racing3DVehicleId,
+} from './shared/racing3d/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
 import { DrawTvView } from './views/DrawTvView.tsx';
@@ -51,6 +62,7 @@ import { KartsTvView } from './views/KartsTvView.tsx';
 import { LocalMultiTestView } from './views/LocalMultiTestView.tsx';
 import { MobileJoinView } from './views/MobileJoinView.tsx';
 import { MobileLobbyView } from './views/MobileLobbyView.tsx';
+import { Racing3DTvView } from './views/Racing3DTvView.tsx';
 import { TriviaTvView } from './views/TriviaTvView.tsx';
 
 type AppView = 'HOME' | 'HOST_LOBBY' | 'MOBILE_JOIN' | 'MOBILE_LOBBY';
@@ -104,6 +116,8 @@ export default function App() {
   const initialRecoveryDoneRef = useRef(false);
   const latestKartsFrameRef = useRef<KartFrameState | null>(null);
   const kartsFrameListenersRef = useRef<Set<(frame: KartFrameState) => void>>(new Set());
+  const latestRacing3dFrameRef = useRef<Racing3DFrameState | null>(null);
+  const racing3dFrameListenersRef = useRef<Set<(frame: Racing3DFrameState) => void>>(new Set());
   const latestDrawSyncRef = useRef<DrawCanvasSyncPayload | null>(null);
   const drawCanvasListenersRef = useRef<Set<(evt: DrawCanvasClientEvent) => void>>(new Set());
 
@@ -224,11 +238,15 @@ export default function App() {
       if (!updatedRoom.karts || updatedRoom.karts.phase === 'SETUP') {
         latestKartsFrameRef.current = null;
       }
+      if (!updatedRoom.racing3d || updatedRoom.racing3d.phase === 'GARAGE') {
+        latestRacing3dFrameRef.current = null;
+      }
       if (viewRef.current === 'MOBILE_LOBBY' && playerIdRef.current) {
         const stillExists = updatedRoom.players.some((p) => p.id === playerIdRef.current);
         if (!stillExists) {
           clearPlayerSession(true);
           latestKartsFrameRef.current = null;
+          latestRacing3dFrameRef.current = null;
           latestDrawSyncRef.current = null;
           setDrawPrivateState(null);
           setRoom(null);
@@ -258,6 +276,20 @@ export default function App() {
     const handleKartsFrame = (frame: KartFrameState) => {
       latestKartsFrameRef.current = frame;
       for (const listener of kartsFrameListenersRef.current) {
+        listener(frame);
+      }
+    };
+
+    const handleRacing3dState = (racing3d: Racing3DPublicState | null) => {
+      if (!racing3d || racing3d.phase === 'GARAGE') {
+        latestRacing3dFrameRef.current = null;
+      }
+      setRoom((prev) => (prev ? { ...prev, racing3d } : prev));
+    };
+
+    const handleRacing3dFrame = (frame: Racing3DFrameState) => {
+      latestRacing3dFrameRef.current = frame;
+      for (const listener of racing3dFrameListenersRef.current) {
         listener(frame);
       }
     };
@@ -416,6 +448,8 @@ export default function App() {
     socket.on('trivia:state', handleTriviaState);
     socket.on('karts:state', handleKartsState);
     socket.on('karts:frame', handleKartsFrame);
+    socket.on('racing3d:state', handleRacing3dState);
+    socket.on('racing3d:frame', handleRacing3dFrame);
     socket.on('geo:state', handleGeoState);
     socket.on('geo:myPin', handleGeoMyPin);
     socket.on('draw:state', handleDrawState);
@@ -439,6 +473,8 @@ export default function App() {
       socket.off('trivia:state', handleTriviaState);
       socket.off('karts:state', handleKartsState);
       socket.off('karts:frame', handleKartsFrame);
+      socket.off('racing3d:state', handleRacing3dState);
+      socket.off('racing3d:frame', handleRacing3dFrame);
       socket.off('geo:state', handleGeoState);
       socket.off('geo:myPin', handleGeoMyPin);
       socket.off('draw:state', handleDrawState);
@@ -779,6 +815,61 @@ export default function App() {
     });
   };
 
+  const handleUpdateRacing3dSetup = (payload: {
+    vehicleId?: Racing3DVehicleId;
+    colorId?: Racing3DColorId;
+    rimColorId?: Racing3DRimColorId;
+    decalId?: Racing3DDecalId;
+    ready?: boolean;
+  }) => {
+    const socket = getSocket();
+    socket.emit('racing3d:updateSetup', payload, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleUpdateRacing3dConfig = (partial: Partial<Racing3DRaceConfig>) => {
+    const socket = getSocket();
+    socket.emit('racing3d:updateConfig', partial, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleStartRacing3dRace = () => {
+    const socket = getSocket();
+    socket.emit('racing3d:startRace', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handlePlayRacing3dAgain = (keepSettings: boolean) => {
+    const socket = getSocket();
+    socket.emit('racing3d:playAgain', { keepSettings }, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleSendRacing3dInput = (payload: Racing3DInputPayload) => {
+    const socket = getSocket();
+    socket.emit('racing3d:input', payload);
+  };
+
   const handleUpdateGeoConfig = (partial: Partial<GeoConfig>) => {
     const socket = getSocket();
     socket.emit('geo:updateConfig', partial, (result) => {
@@ -1020,6 +1111,22 @@ export default function App() {
       );
     }
 
+    if (room.activeGameId === 'vertice-racing' && room.racing3d) {
+      return (
+        <Racing3DTvView
+          room={room}
+          racing3d={room.racing3d}
+          latestFrameRef={latestRacing3dFrameRef}
+          frameListenerSet={racing3dFrameListenersRef}
+          actionError={errorMessage}
+          onUpdateConfig={handleUpdateRacing3dConfig}
+          onStartRace={handleStartRacing3dRace}
+          onPlayAgain={handlePlayRacing3dAgain}
+          onReturnToLobby={handleReturnToLobby}
+        />
+      );
+    }
+
     if (room.activeGameId === 'vertice-geo' && room.geo) {
       return (
         <GeoTvView
@@ -1104,6 +1211,26 @@ export default function App() {
             onPlayAgain={handlePlayKartAgain}
             onReturnToLobby={handleReturnToLobby}
             onSendInput={handleSendControlInput}
+          />
+        );
+      }
+
+      if (room.activeGameId === 'vertice-racing' && room.racing3d) {
+        return (
+          <Racing3DGameController
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            racing3d={room.racing3d}
+            latestFrameRef={latestRacing3dFrameRef}
+            frameListenerSet={racing3dFrameListenersRef}
+            isConnected={socketStatus === 'connected'}
+            actionError={errorMessage}
+            onUpdateSetup={handleUpdateRacing3dSetup}
+            onUpdateConfig={handleUpdateRacing3dConfig}
+            onStartRace={handleStartRacing3dRace}
+            onPlayAgain={handlePlayRacing3dAgain}
+            onReturnToLobby={handleReturnToLobby}
+            onSendInput={handleSendRacing3dInput}
           />
         );
       }

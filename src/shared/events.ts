@@ -24,6 +24,16 @@ import type {
   KartRaceConfig,
   KartVehicleId,
 } from './karts/types.ts';
+import type {
+  Racing3DColorId,
+  Racing3DDecalId,
+  Racing3DFrameState,
+  Racing3DInputPayload,
+  Racing3DPublicState,
+  Racing3DRaceConfig,
+  Racing3DRimColorId,
+  Racing3DVehicleId,
+} from './racing3d/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './types.ts';
 
@@ -199,6 +209,28 @@ export interface ClientToServerEvents {
     payload: { keepSettings?: boolean },
     callback: (result: ActionResult) => void,
   ) => void;
+  'racing3d:updateSetup': (
+    payload: {
+      vehicleId?: Racing3DVehicleId;
+      colorId?: Racing3DColorId;
+      rimColorId?: Racing3DRimColorId;
+      decalId?: Racing3DDecalId;
+      ready?: boolean;
+    },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'racing3d:updateConfig': (
+    payload: Partial<Racing3DRaceConfig>,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'racing3d:startRace': (
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'racing3d:playAgain': (
+    payload: { keepSettings?: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'racing3d:input': (payload: Racing3DInputPayload) => void;
 }
 
 export interface ServerToClientEvents {
@@ -219,4 +251,6 @@ export interface ServerToClientEvents {
   'draw:strokeStart': (payload: DrawStrokeStartBroadcast) => void;
   'draw:strokeAppend': (payload: DrawStrokeAppendBroadcast) => void;
   'draw:strokeEnd': (payload: DrawStrokeEndBroadcast) => void;
+  'racing3d:state': (racing3d: Racing3DPublicState | null) => void;
+  'racing3d:frame': (frame: Racing3DFrameState) => void;
 }
