@@ -1,8 +1,8 @@
 import {
-  findClosestTrackSample3D,
+  createClosestTrackSampleResult,
+  findClosestTrackSample3DInto,
   sample3DInterpolatedAtProgress,
   type Racing3DTrackDefinition,
-  type TrackSample3D,
 } from './tracks.ts';
 import type {
   Racing3DCaliperColorId,
@@ -21,6 +21,15 @@ import type {
 import { getRacing3DVehicleById } from './vehicles.ts';
 
 export const GRAVITY_MPS2 = 28.0;
+
+const _closestBeforeScratch = createClosestTrackSampleResult();
+const _closestAfterScratch = createClosestTrackSampleResult();
+
+function expBlend(rate30Hz: number, dt: number): number {
+  const step30 = Math.min(1, Math.max(0, rate30Hz / 30));
+  if (step30 >= 0.999) return 1;
+  return 1 - Math.pow(1 - step30, dt * 30);
+}
 
 export interface CarPhysicsEntity {
   playerId: string;
@@ -274,12 +283,13 @@ export function stepSingleCarPhysics(
     return;
   }
 
-  const closestBefore = findClosestTrackSample3D(
+  const closestBefore = findClosestTrackSample3DInto(
     track,
     car.x,
     car.y,
     car.z,
     car.nearestProgress,
+    _closestBeforeScratch,
   );
   const sampleBefore = closestBefore.sample;
   car.nearestProgress = sampleBefore.progress;
@@ -361,7 +371,7 @@ export function stepSingleCarPhysics(
           blend * phys.turnRate * phys.driftTurnBonus * lowSpeedFactor * highSpeedStability * dt,
       );
       const targetSlip = car.driftDir * 0.3 + steerInput * 0.14;
-      car.driftSlipAngle = lerp(car.driftSlipAngle, targetSlip, clamp(8 * dt, 0, 1));
+      car.driftSlipAngle = lerp(car.driftSlipAngle, targetSlip, expBlend(8, dt));
 
       const chargeMult =
         (steerInput * car.driftDir > 0.2 ? 1.35 : 0.92) * phys.driftChargeRate;
@@ -375,7 +385,7 @@ export function stepSingleCarPhysics(
               ? 1
               : 0;
     } else {
-      car.driftSlipAngle = lerp(car.driftSlipAngle, 0, clamp(10 * dt, 0, 1));
+      car.driftSlipAngle = lerp(car.driftSlipAngle, 0, expBlend(10, dt));
       if (Math.abs(steerInput) > 0.02 && lowSpeedFactor > 0.02) {
         car.yaw = normalizeAngle(
           car.yaw -
@@ -386,12 +396,12 @@ export function stepSingleCarPhysics(
   } else {
     // En el aire: leve ajuste de rumbo sin brusquedad
     car.yaw = normalizeAngle(car.yaw - steerInput * 0.55 * dt);
-    car.driftSlipAngle = lerp(car.driftSlipAngle, 0, clamp(4 * dt, 0, 1));
+    car.driftSlipAngle = lerp(car.driftSlipAngle, 0, expBlend(4, dt));
   }
 
   // Ángulo visual de ruedas delanteras
   const targetWheelSteer = -steerInput * 0.42;
-  car.steerAngle = lerp(car.steerAngle, targetWheelSteer, clamp(14 * dt, 0, 1));
+  car.steerAngle = lerp(car.steerAngle, targetWheelSteer, expBlend(14, dt));
 
   // Modificador de superficie y velocidad máxima
   let surfaceGrip = 1.0;
@@ -469,11 +479,12 @@ export function stepSingleCarPhysics(
       forwardSpeed = Math.max(effectiveMaxSpeed, forwardSpeed - overDrag * dt);
     }
 
-    // Agarre lateral (derrape vs conducción normal)
+    // Agarre lateral (derrape vs conducción normal) equivalente en cualquier timestep
     const lateralGrip = car.drifting
       ? phys.grip * phys.driftSlip * 2.1 * surfaceGrip
       : phys.grip * 3.1 * surfaceGrip;
-    lateralSpeed *= Math.max(0, 1 - Math.min(0.95, lateralGrip * dt));
+    const damp30 = Math.max(0.05, 1 - Math.min(0.95, lateralGrip / 30));
+    lateralSpeed *= Math.pow(damp30, dt * 30);
   }
 
   // Reconstruir velocidad mundo XZ con la nueva orientación
@@ -489,8 +500,15 @@ export function stepSingleCarPhysics(
   car.x += car.vx * dt;
   car.z += car.vz * dt;
 
-  // Proyección 3D sobre la pista tras el paso
-  const after = findClosestTrackSample3D(track, car.x, car.y, car.z, car.nearestProgress);
+  // Proyección 3D sobre la pista tras el paso (sin asignaciones)
+  const after = findClosestTrackSample3DInto(
+    track,
+    car.x,
+    car.y,
+    car.z,
+    car.nearestProgress,
+    _closestAfterScratch,
+  );
   const sAfter = after.sample;
   car.nearestProgress = sAfter.progress;
   car.offRoad = after.distFromCenter > sAfter.halfWidth;
@@ -576,7 +594,8 @@ export function stepSingleCarPhysics(
       const restitution = vn > 14 ? 0.22 : 0.04;
       car.vx -= (1 + restitution) * vn * wallNx;
       car.vz -= (1 + restitution) * vn * wallNz;
-      const wallSlideRetention = vn > 18 ? 0.9 : 0.975;
+      const baseSlideRetention = vn > 18 ? 0.9 : 0.975;
+      const wallSlideRetention = Math.pow(baseSlideRetention, dt * 30);
       car.vx *= wallSlideRetention;
       car.vz *= wallSlideRetention;
 
@@ -584,7 +603,7 @@ export function stepSingleCarPhysics(
       const tangentYaw = Math.atan2(sAfter.tx, sAfter.tz);
       const yawDiff = normalizeAngle(tangentYaw - car.yaw);
       if (Math.abs(yawDiff) < Math.PI * 0.65 && forwardSpeed > 8) {
-        car.yaw = normalizeAngle(car.yaw + yawDiff * clamp(4.5 * dt, 0, 0.28));
+        car.yaw = normalizeAngle(car.yaw + yawDiff * clamp(expBlend(4.5, dt), 0, 0.28));
       }
 
       if (vn > 20) {
@@ -602,11 +621,11 @@ export function stepSingleCarPhysics(
   const lateralG = clamp((steerInput * forwardSpeed) / 65, -1, 1);
   const targetRollOffset = -lateralG * 0.068 - (car.drifting ? car.driftDir * 0.04 : 0);
 
-  car.bodyPitchOffset = lerp(car.bodyPitchOffset, targetAccelPitch, clamp(9 * dt, 0, 1));
-  car.bodyRollOffset = lerp(car.bodyRollOffset, targetRollOffset, clamp(9 * dt, 0, 1));
+  car.bodyPitchOffset = lerp(car.bodyPitchOffset, targetAccelPitch, expBlend(9, dt));
+  car.bodyRollOffset = lerp(car.bodyRollOffset, targetRollOffset, expBlend(9, dt));
 
-  car.pitch = lerp(car.pitch, targetGroundPitch + car.bodyPitchOffset, clamp(12 * dt, 0, 1));
-  car.roll = lerp(car.roll, targetGroundRoll + car.bodyRollOffset, clamp(12 * dt, 0, 1));
+  car.pitch = lerp(car.pitch, targetGroundPitch + car.bodyPitchOffset, expBlend(12, dt));
+  car.roll = lerp(car.roll, targetGroundRoll + car.bodyRollOffset, expBlend(12, dt));
 
   // Cinemática final y telemetría
   car.speed = Math.hypot(car.vx, car.vz);
@@ -878,27 +897,27 @@ export function toCarSnapshot(car: CarPhysicsEntity, raceElapsedMs: number): Rac
     spoilerId: car.spoilerId,
     decalId: car.decalId,
     windowTintId: car.windowTintId,
-    x: Number(car.x.toFixed(3)),
-    y: Number(car.y.toFixed(3)),
-    z: Number(car.z.toFixed(3)),
-    vx: Number(car.vx.toFixed(2)),
-    vy: Number(car.vy.toFixed(2)),
-    vz: Number(car.vz.toFixed(2)),
-    yaw: Number(car.yaw.toFixed(4)),
-    pitch: Number(car.pitch.toFixed(4)),
-    roll: Number(car.roll.toFixed(4)),
-    steerAngle: Number(car.steerAngle.toFixed(3)),
-    wheelSpin: Number(car.wheelSpin.toFixed(3)),
-    suspOffset: Number(car.suspOffset.toFixed(3)),
-    speed: Number(car.speed.toFixed(2)),
+    x: Math.round(car.x * 1000) / 1000,
+    y: Math.round(car.y * 1000) / 1000,
+    z: Math.round(car.z * 1000) / 1000,
+    vx: Math.round(car.vx * 100) / 100,
+    vy: Math.round(car.vy * 100) / 100,
+    vz: Math.round(car.vz * 100) / 100,
+    yaw: Math.round(car.yaw * 10000) / 10000,
+    pitch: Math.round(car.pitch * 10000) / 10000,
+    roll: Math.round(car.roll * 10000) / 10000,
+    steerAngle: Math.round(car.steerAngle * 1000) / 1000,
+    wheelSpin: Math.round(car.wheelSpin * 1000) / 1000,
+    suspOffset: Math.round(car.suspOffset * 1000) / 1000,
+    speed: Math.round(car.speed * 100) / 100,
     speedKmh: Math.round(car.speed * 3.6),
-    forwardSpeed: Number(car.forwardSpeed.toFixed(2)),
+    forwardSpeed: Math.round(car.forwardSpeed * 100) / 100,
     grounded: car.grounded,
     braking: car.braking,
     reversing: car.reversing,
     drifting: car.drifting,
     driftDir: car.driftDir,
-    driftSlipAngle: Number(car.driftSlipAngle.toFixed(3)),
+    driftSlipAngle: Math.round(car.driftSlipAngle * 1000) / 1000,
     driftTier: car.driftTier,
     turboActive: car.turboActive,
     turboEnergy: Math.round(car.turboEnergy),
@@ -912,7 +931,7 @@ export function toCarSnapshot(car: CarPhysicsEntity, raceElapsedMs: number): Rac
     rank: car.rank,
     finished: car.finished,
     finishTimeMs: car.finishTimeMs,
-    trackProgress: Number(car.nearestProgress.toFixed(4)),
+    trackProgress: Math.round(car.nearestProgress * 10000) / 10000,
     driftBoosts: car.driftBoosts,
     topSpeedKmh: car.topSpeedKmh,
     distanceMeters: Math.round(car.distanceMeters),

@@ -439,9 +439,53 @@ export function getSample3DAtProgress(
   return samples[idx];
 }
 
-export function sample3DInterpolatedAtProgress(
+function createEmptyTrackSample3D(): TrackSample3D {
+  return {
+    index: 0,
+    x: 0,
+    y: 0,
+    z: 0,
+    tx: 0,
+    ty: 0,
+    tz: 1,
+    rx: -1,
+    ry: 0,
+    rz: 0,
+    nx: 0,
+    ny: 1,
+    nz: 0,
+    halfWidth: 12,
+    shoulderWidth: 2.8,
+    bankRad: 0,
+    slopeRad: 0,
+    surface: 'asphalt',
+    isBridge: false,
+    isTunnel: false,
+    distFromStart: 0,
+    progress: 0,
+  };
+}
+
+export interface ClosestTrackSampleResult {
+  sample: TrackSample3D;
+  lateralOffset: number;
+  distFromCenter: number;
+  heightDelta: number;
+}
+
+export function createClosestTrackSampleResult(): ClosestTrackSampleResult {
+  return {
+    sample: createEmptyTrackSample3D(),
+    lateralOffset: 0,
+    distFromCenter: 0,
+    heightDelta: 0,
+  };
+}
+
+export function sample3DInterpolatedInto(
   samples: readonly TrackSample3D[],
   progress: number,
+  out: TrackSample3D,
 ): TrackSample3D {
   const n = samples.length;
   const norm = ((progress % 1) + 1) % 1;
@@ -452,46 +496,82 @@ export function sample3DInterpolatedAtProgress(
   const a = samples[i0];
   const b = samples[i1];
 
-  const [tx, ty, tz] = normalize3(lerp(a.tx, b.tx, t), lerp(a.ty, b.ty, t), lerp(a.tz, b.tz, t));
-  const [rx, ry, rz] = normalize3(lerp(a.rx, b.rx, t), lerp(a.ry, b.ry, t), lerp(a.rz, b.rz, t));
-  const [nx, ny, nz] = normalize3(lerp(a.nx, b.nx, t), lerp(a.ny, b.ny, t), lerp(a.nz, b.nz, t));
+  const rawTx = a.tx + (b.tx - a.tx) * t;
+  const rawTy = a.ty + (b.ty - a.ty) * t;
+  const rawTz = a.tz + (b.tz - a.tz) * t;
+  const tLen = Math.hypot(rawTx, rawTy, rawTz);
+  if (tLen >= 1e-6) {
+    out.tx = rawTx / tLen;
+    out.ty = rawTy / tLen;
+    out.tz = rawTz / tLen;
+  } else {
+    out.tx = 0;
+    out.ty = 1;
+    out.tz = 0;
+  }
 
-  return {
-    index: i0,
-    x: lerp(a.x, b.x, t),
-    y: lerp(a.y, b.y, t),
-    z: lerp(a.z, b.z, t),
-    tx,
-    ty,
-    tz,
-    rx,
-    ry,
-    rz,
-    nx,
-    ny,
-    nz,
-    halfWidth: lerp(a.halfWidth, b.halfWidth, t),
-    shoulderWidth: lerp(a.shoulderWidth, b.shoulderWidth, t),
-    bankRad: lerp(a.bankRad, b.bankRad, t),
-    slopeRad: lerp(a.slopeRad, b.slopeRad, t),
-    surface: t < 0.5 ? a.surface : b.surface,
-    isBridge: t < 0.5 ? a.isBridge : b.isBridge,
-    isTunnel: t < 0.5 ? a.isTunnel : b.isTunnel,
-    distFromStart: lerp(a.distFromStart, b.distFromStart, t),
-    progress: norm,
-  };
+  const rawRx = a.rx + (b.rx - a.rx) * t;
+  const rawRy = a.ry + (b.ry - a.ry) * t;
+  const rawRz = a.rz + (b.rz - a.rz) * t;
+  const rLen = Math.hypot(rawRx, rawRy, rawRz);
+  if (rLen >= 1e-6) {
+    out.rx = rawRx / rLen;
+    out.ry = rawRy / rLen;
+    out.rz = rawRz / rLen;
+  } else {
+    out.rx = 0;
+    out.ry = 1;
+    out.rz = 0;
+  }
+
+  const rawNx = a.nx + (b.nx - a.nx) * t;
+  const rawNy = a.ny + (b.ny - a.ny) * t;
+  const rawNz = a.nz + (b.nz - a.nz) * t;
+  const nLen = Math.hypot(rawNx, rawNy, rawNz);
+  if (nLen >= 1e-6) {
+    out.nx = rawNx / nLen;
+    out.ny = rawNy / nLen;
+    out.nz = rawNz / nLen;
+  } else {
+    out.nx = 0;
+    out.ny = 1;
+    out.nz = 0;
+  }
+
+  out.index = i0;
+  out.x = a.x + (b.x - a.x) * t;
+  out.y = a.y + (b.y - a.y) * t;
+  out.z = a.z + (b.z - a.z) * t;
+  out.halfWidth = a.halfWidth + (b.halfWidth - a.halfWidth) * t;
+  out.shoulderWidth = a.shoulderWidth + (b.shoulderWidth - a.shoulderWidth) * t;
+  out.bankRad = a.bankRad + (b.bankRad - a.bankRad) * t;
+  out.slopeRad = a.slopeRad + (b.slopeRad - a.slopeRad) * t;
+  out.surface = t < 0.5 ? a.surface : b.surface;
+  out.isBridge = t < 0.5 ? a.isBridge : b.isBridge;
+  out.isTunnel = t < 0.5 ? a.isTunnel : b.isTunnel;
+  out.distFromStart = a.distFromStart + (b.distFromStart - a.distFromStart) * t;
+  out.progress = norm;
+  return out;
+}
+
+export function sample3DInterpolatedAtProgress(
+  samples: readonly TrackSample3D[],
+  progress: number,
+): TrackSample3D {
+  return sample3DInterpolatedInto(samples, progress, createEmptyTrackSample3D());
 }
 
 /**
- * Busca la muestra más cercana en 3D priorizando continuidad en circuitos con puentes o túneles a distinto nivel.
+ * Busca la muestra más cercana en 3D sin asignaciones de heap en el bucle de física.
  */
-export function findClosestTrackSample3D(
+export function findClosestTrackSample3DInto(
   track: Racing3DTrackDefinition,
   x: number,
   y: number,
   z: number,
-  hintProgress?: number,
-): { sample: TrackSample3D; lateralOffset: number; distFromCenter: number; heightDelta: number } {
+  hintProgress: number | undefined,
+  out: ClosestTrackSampleResult,
+): ClosestTrackSampleResult {
   const samples = track.samples;
   const n = samples.length;
   let bestIdx = 0;
@@ -543,7 +623,7 @@ export function findClosestTrackSample3D(
   const lenSq = Math.max(0.001, vx * vx + vy * vy + vz * vz);
   const dot = ((x - sCurr.x) * vx + (y - sCurr.y) * vy + (z - sCurr.z) * vz) / lenSq;
   const refinedProgress = (((bestIdx + Math.max(-0.5, Math.min(0.5, dot))) / n) + 1) % 1;
-  const refined = sample3DInterpolatedAtProgress(samples, refinedProgress);
+  const refined = sample3DInterpolatedInto(samples, refinedProgress, out.sample);
 
   const rx = x - refined.x;
   const ry = y - refined.y;
@@ -551,12 +631,30 @@ export function findClosestTrackSample3D(
   const lateralOffset = rx * refined.rx + ry * refined.ry + rz * refined.rz;
   const heightDelta = rx * refined.nx + ry * refined.ny + rz * refined.nz;
 
-  return {
-    sample: refined,
-    lateralOffset,
-    distFromCenter: Math.abs(lateralOffset),
-    heightDelta,
-  };
+  out.lateralOffset = lateralOffset;
+  out.distFromCenter = Math.abs(lateralOffset);
+  out.heightDelta = heightDelta;
+  return out;
+}
+
+/**
+ * Busca la muestra más cercana en 3D priorizando continuidad en circuitos con puentes o túneles a distinto nivel.
+ */
+export function findClosestTrackSample3D(
+  track: Racing3DTrackDefinition,
+  x: number,
+  y: number,
+  z: number,
+  hintProgress?: number,
+): ClosestTrackSampleResult {
+  return findClosestTrackSample3DInto(
+    track,
+    x,
+    y,
+    z,
+    hintProgress,
+    createClosestTrackSampleResult(),
+  );
 }
 
 /**

@@ -72,7 +72,7 @@ async function startServer(): Promise<void> {
       io.to(roomCode).emit('racing3d:state', racing3d);
     },
     onRacing3dFrameUpdated: (roomCode, frame) => {
-      io.to(roomCode).emit('racing3d:frame', frame);
+      io.to(roomCode).volatile.emit('racing3d:frame', frame);
     },
     onRoomExpired: (closedCode, playerSocketIds) => {
       for (const targetId of playerSocketIds) {

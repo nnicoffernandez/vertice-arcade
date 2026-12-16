@@ -13,12 +13,13 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { TrackMinimap3D } from '../components/racing3d/TrackMinimap3D.tsx';
 import { GaragePreview3D } from '../game/racing3d/GaragePreview3D.tsx';
 import { MultiplayerShowroom3D } from '../game/racing3d/MultiplayerShowroom3D.tsx';
 import { Racing3DRenderer } from '../game/racing3d/Racing3DRenderer.ts';
 import { computeSplitScreenGrid } from '../game/racing3d/splitScreenLayout.ts';
+import { prewarmSharedRacingTextures } from '../game/racing3d/textures.ts';
 import { racing3dAudio } from '../services/racing3dAudio.ts';
 import {
   getAllRacing3dStats,
@@ -50,6 +51,8 @@ interface Racing3DTvViewProps {
   onReturnToLobby: () => void;
 }
 
+import type { Racing3DCarSnapshot } from '../shared/racing3d/types.ts';
+
 function formatRaceTime(ms: number | null): string {
   if (ms === null || ms < 0) return '—';
   const totalSec = ms / 1000;
@@ -58,6 +61,107 @@ function formatRaceTime(ms: number | null): string {
   const hundredths = Math.floor((ms % 1000) / 10);
   return `${mins}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
 }
+
+interface SplitScreenCarHudProps {
+  car: Racing3DCarSnapshot;
+  totalLaps: number;
+  compactHud: boolean;
+  style: {
+    left: string;
+    top: string;
+    width: string;
+    height: string;
+  };
+}
+
+const SplitScreenCarHud = memo(function SplitScreenCarHud({
+  car,
+  totalLaps,
+  compactHud,
+  style,
+}: SplitScreenCarHudProps) {
+  return (
+    <div
+      style={style}
+      className="absolute border border-white/25 pointer-events-none overflow-hidden"
+    >
+      {/* Esquina superior izquierda: Posición, Piloto, Vuelta */}
+      <div className="absolute top-2 left-2 flex items-center gap-2 bg-black/70 px-2.5 py-1 rounded-lg border border-white/15">
+        <span
+          className={`font-display font-black ${
+            compactHud ? 'text-sm' : 'text-lg'
+          } ${car.rank === 1 ? 'text-amber-300' : 'text-white'}`}
+        >
+          {car.rank}.º
+        </span>
+        <span
+          className="w-2.5 h-2.5 rounded-full shrink-0"
+          style={{ backgroundColor: car.colorHex }}
+        />
+        <span
+          className={`font-display font-bold truncate ${
+            compactHud ? 'text-xs max-w-[90px]' : 'text-sm max-w-[140px]'
+          }`}
+        >
+          {car.nickname}
+        </span>
+        <span className="font-mono text-[11px] text-cyan-300 font-bold">
+          V{car.lap}/{totalLaps}
+        </span>
+      </div>
+
+      {/* Aviso de meta o sentido contrario */}
+      {car.finished ? (
+        <div className="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-emerald-500/85 text-slate-950 font-display font-black text-xs">
+          META #{car.rank}
+        </div>
+      ) : car.wrongWay ? (
+        <div className="absolute top-12 left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg bg-rose-600/90 text-white font-display font-black text-xs tracking-wider uppercase">
+          ¡SENTIDO CONTRARIO!
+        </div>
+      ) : null}
+
+      {/* Esquina inferior derecha: Velocímetro + Nitro + Nivel de Derrape */}
+      <div className="absolute bottom-2 right-2 flex flex-col items-end gap-1">
+        {car.drifting && car.driftTier > 0 && (
+          <span
+            className={`px-2 py-0.5 rounded font-mono font-extrabold text-[10px] ${
+              car.driftTier === 3
+                ? 'bg-fuchsia-500 text-white'
+                : car.driftTier === 2
+                  ? 'bg-orange-500 text-slate-950'
+                  : 'bg-cyan-400 text-slate-950'
+            }`}
+          >
+            DRIFT N{car.driftTier}
+          </span>
+        )}
+        <div className="bg-black/70 px-2.5 py-1 rounded-lg border border-white/15 flex items-center gap-2.5">
+          <div className="flex items-center gap-1">
+            <Zap
+              className={`w-3.5 h-3.5 ${
+                car.turboActive ? 'text-cyan-300' : 'text-slate-400'
+              }`}
+            />
+            <div className="w-14 h-2 rounded-full bg-white/15 overflow-hidden">
+              <div
+                className="h-full bg-cyan-400"
+                style={{ width: `${car.turboEnergy}%` }}
+              />
+            </div>
+          </div>
+          <span
+            className={`font-mono font-black tabular-nums ${
+              compactHud ? 'text-xs' : 'text-sm'
+            }`}
+          >
+            {car.speedKmh} <span className="text-[10px] text-slate-400">km/h</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+});
 
 export function Racing3DTvView({
   room,
@@ -95,19 +199,39 @@ export function Racing3DTvView({
     setNowMs(Date.now() + clockOffsetRef.current);
   }, [racing3d.serverNow, racing3d.phase]);
 
+  const hasFinishGrace = hudFrame?.finishGraceEndsAt != null;
+
   useEffect(() => {
-    if (
-      racing3d.phase !== 'COUNTDOWN' &&
-      racing3d.phase !== 'TRACK_INTRO' &&
-      racing3d.phase !== 'RACING'
-    ) {
+    if (racing3d.phase !== 'GARAGE') return;
+    const pal = selectedTrack.palette;
+    prewarmSharedRacingTextures({
+      surface: selectedTrack.samples[0]?.surface ?? 'asphalt',
+      asphaltHex: pal.asphaltHex,
+      asphaltStripeHex: pal.asphaltStripeHex,
+      curbPrimaryHex: pal.curbPrimaryHex,
+      curbSecondaryHex: pal.curbSecondaryHex,
+      groundHex: pal.groundHex,
+      groundAccentHex: pal.groundAccentHex,
+      skyTopHex: pal.skyTopHex,
+      skyHorizonHex: pal.skyHorizonHex,
+      isNight: pal.isNight,
+      accentHex: pal.accentHex,
+    });
+  }, [racing3d.phase, selectedTrack]);
+
+  useEffect(() => {
+    const needsLiveTimer =
+      racing3d.phase === 'COUNTDOWN' ||
+      racing3d.phase === 'TRACK_INTRO' ||
+      (racing3d.phase === 'RACING' && hasFinishGrace);
+    if (!needsLiveTimer) {
       return;
     }
     const timer = setInterval(() => {
       setNowMs(Date.now() + clockOffsetRef.current);
-    }, 90);
+    }, 100);
     return () => clearInterval(timer);
-  }, [racing3d.phase]);
+  }, [racing3d.phase, hasFinishGrace]);
 
   // Guardar estadísticas locales al terminar carrera
   useEffect(() => {
@@ -211,7 +335,7 @@ export function Racing3DTvView({
       rendererRef.current?.pushFrame(frame);
 
       const now = performance.now();
-      if (now - lastHudSync >= 75) {
+      if (now - lastHudSync >= 100) {
         lastHudSync = now;
         setHudFrame(frame);
       }
@@ -862,89 +986,15 @@ export function Racing3DTvView({
 
             const car = cars[slot.playerIndex];
             if (!car) return null;
-            const compactHud = cars.length >= 5;
 
             return (
-              <div
+              <SplitScreenCarHud
                 key={car.playerId}
+                car={car}
+                totalLaps={racing3d.config.laps}
+                compactHud={cars.length >= 5}
                 style={style}
-                className="absolute border border-white/25 pointer-events-none overflow-hidden"
-              >
-                {/* Esquina superior izquierda: Posición, Piloto, Vuelta */}
-                <div className="absolute top-2 left-2 flex items-center gap-2 bg-black/70 px-2.5 py-1 rounded-lg border border-white/15">
-                  <span
-                    className={`font-display font-black ${
-                      compactHud ? 'text-sm' : 'text-lg'
-                    } ${car.rank === 1 ? 'text-amber-300' : 'text-white'}`}
-                  >
-                    {car.rank}.º
-                  </span>
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: car.colorHex }}
-                  />
-                  <span
-                    className={`font-display font-bold truncate ${
-                      compactHud ? 'text-xs max-w-[90px]' : 'text-sm max-w-[140px]'
-                    }`}
-                  >
-                    {car.nickname}
-                  </span>
-                  <span className="font-mono text-[11px] text-cyan-300 font-bold">
-                    V{car.lap}/{racing3d.config.laps}
-                  </span>
-                </div>
-
-                {/* Aviso de meta o sentido contrario */}
-                {car.finished ? (
-                  <div className="absolute top-2 right-2 px-2.5 py-1 rounded-lg bg-emerald-500/85 text-slate-950 font-display font-black text-xs">
-                    META #{car.rank}
-                  </div>
-                ) : car.wrongWay ? (
-                  <div className="absolute top-12 left-1/2 -translate-x-1/2 px-3 py-1 rounded-lg bg-rose-600/90 text-white font-display font-black text-xs tracking-wider uppercase">
-                    ¡SENTIDO CONTRARIO!
-                  </div>
-                ) : null}
-
-                {/* Esquina inferior derecha: Velocímetro + Nitro + Nivel de Derrape */}
-                <div className="absolute bottom-2 right-2 flex flex-col items-end gap-1">
-                  {car.drifting && car.driftTier > 0 && (
-                    <span
-                      className={`px-2 py-0.5 rounded font-mono font-extrabold text-[10px] ${
-                        car.driftTier === 3
-                          ? 'bg-fuchsia-500 text-white'
-                          : car.driftTier === 2
-                            ? 'bg-orange-500 text-slate-950'
-                            : 'bg-cyan-400 text-slate-950'
-                      }`}
-                    >
-                      DRIFT N{car.driftTier}
-                    </span>
-                  )}
-                  <div className="bg-black/70 px-2.5 py-1 rounded-lg border border-white/15 flex items-center gap-2.5">
-                    <div className="flex items-center gap-1">
-                      <Zap
-                        className={`w-3.5 h-3.5 ${
-                          car.turboActive ? 'text-cyan-300' : 'text-slate-400'
-                        }`}
-                      />
-                      <div className="w-14 h-2 rounded-full bg-white/15 overflow-hidden">
-                        <div
-                          className="h-full bg-cyan-400 transition-all duration-100"
-                          style={{ width: `${car.turboEnergy}%` }}
-                        />
-                      </div>
-                    </div>
-                    <span
-                      className={`font-mono font-black tabular-nums ${
-                        compactHud ? 'text-xs' : 'text-sm'
-                      }`}
-                    >
-                      {car.speedKmh} <span className="text-[10px] text-slate-400">km/h</span>
-                    </span>
-                  </div>
-                </div>
-              </div>
+              />
             );
           })}
 

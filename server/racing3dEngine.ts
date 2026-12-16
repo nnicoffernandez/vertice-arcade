@@ -46,9 +46,11 @@ import {
 } from '../src/shared/racing3d/vehicles.ts';
 import type { Player } from '../src/shared/types.ts';
 
-const SIM_HZ = 30;
-const SIM_DT = 1 / SIM_HZ;
-const SIM_INTERVAL_MS = Math.round(1000 / SIM_HZ);
+const PHYSICS_HZ = 60;
+const PHYSICS_DT = 1 / PHYSICS_HZ;
+const PHYSICS_STEP_MS = 1000 / PHYSICS_HZ;
+const SNAPSHOT_EVERY_SUBSTEPS = 2; // 30 Hz exact simulation cadence
+const LOOP_POLL_MS = 15;
 
 export interface Racing3dTimingOptions {
   trackIntroMs?: number;
@@ -106,6 +108,9 @@ export class Racing3dMatchEngine {
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
   private simInterval: ReturnType<typeof setInterval> | null = null;
   private finishGraceTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastSimNowMs = 0;
+  private simAccumulatorMs = 0;
+  private physicsSubstepCount = 0;
   private disposed = false;
 
   private readonly trackIntroMs: number;
@@ -514,6 +519,9 @@ export class Racing3dMatchEngine {
     this.phaseStartedAt = Date.now();
     this.phaseEndsAt = null;
     this.raceElapsedMs = 0;
+    this.simAccumulatorMs = 0;
+    this.physicsSubstepCount = 0;
+    this.lastSimNowMs = performance.now();
 
     for (const car of this.cars) {
       car.lapStartedAtMs = 0;
@@ -525,25 +533,41 @@ export class Racing3dMatchEngine {
     const track = getRacing3DTrackById(this.config.trackId);
     this.simInterval = setInterval(() => {
       if (this.disposed || this.phase !== 'RACING') return;
-      this.stepSimulation(track);
-    }, SIM_INTERVAL_MS);
+      const now = performance.now();
+      const deltaMs = Math.min(100, Math.max(0, now - this.lastSimNowMs));
+      this.lastSimNowMs = now;
+      this.simAccumulatorMs += deltaMs;
+
+      let stepped = false;
+      while (this.simAccumulatorMs >= PHYSICS_STEP_MS) {
+        this.simAccumulatorMs -= PHYSICS_STEP_MS;
+        this.stepSimulation(track);
+        this.physicsSubstepCount += 1;
+        stepped = true;
+        if (this.physicsSubstepCount % SNAPSHOT_EVERY_SUBSTEPS === 0) {
+          this.tickCount += 1;
+          this.emitFrame();
+        }
+      }
+      void stepped;
+    }, LOOP_POLL_MS);
   }
 
   private stepSimulation(track: Racing3DTrackDefinition): void {
-    this.tickCount += 1;
-    this.raceElapsedMs += SIM_INTERVAL_MS;
+    this.raceElapsedMs += PHYSICS_STEP_MS;
 
     const pushNotice = (notice: Omit<Racing3DEventNotice, 'id' | 'createdAt'>) => {
       this.addNotice(notice);
     };
 
+    let prevFinishedCount = 0;
     for (const car of this.cars) {
-      stepSingleCarPhysics(car, track, SIM_DT, this.raceElapsedMs, pushNotice);
+      if (car.finished) prevFinishedCount += 1;
+      stepSingleCarPhysics(car, track, PHYSICS_DT, this.raceElapsedMs, pushNotice);
     }
 
     resolveCarToCarCollisions3D(this.cars, pushNotice);
 
-    const prevFinishedCount = this.cars.filter((c) => c.finished).length;
     updateCheckpointsAndLaps3D(
       this.cars,
       track,
@@ -552,10 +576,19 @@ export class Racing3dMatchEngine {
       this.finishOrderRef,
       pushNotice,
     );
-    const nowFinishedCount = this.cars.filter((c) => c.finished).length;
+
+    let nowFinishedCount = 0;
+    let connectedActive = 0;
+    let connectedFinished = 0;
+    for (const car of this.cars) {
+      if (car.finished) nowFinishedCount += 1;
+      if (car.connected) {
+        connectedActive += 1;
+        if (car.finished) connectedFinished += 1;
+      }
+    }
 
     if (nowFinishedCount > 0 && prevFinishedCount === 0) {
-      const connectedActive = this.cars.filter((c) => c.connected).length;
       if (nowFinishedCount >= Math.max(1, connectedActive)) {
         this.schedulePodium(this.soloFinishDelayMs);
       } else if (!this.finishGraceTimer) {
@@ -563,15 +596,10 @@ export class Racing3dMatchEngine {
         this.schedulePodium(this.finishGraceMs);
       }
     } else if (nowFinishedCount > prevFinishedCount) {
-      const allConnectedFinished = this.cars
-        .filter((c) => c.connected)
-        .every((c) => c.finished);
-      if (allConnectedFinished) {
+      if (connectedFinished >= connectedActive) {
         this.schedulePodium(850);
       }
     }
-
-    this.emitFrame();
   }
 
   private schedulePodium(delayMs: number): void {

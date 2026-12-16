@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type {
   Racing3DCaliperColorId,
   Racing3DColorId,
@@ -47,6 +48,189 @@ export interface BuildCarOptions {
   windowTintId?: Racing3DWindowTintId;
   raceNumber?: number;
   castShadow?: boolean;
+  litePbr?: boolean;
+}
+
+// Recursos compartidos sin estado entre todos los vehículos (nunca se liberan al destruir un solo auto)
+interface SharedCarAssets {
+  carbonTrimMat: THREE.MeshStandardMaterial;
+  chromeMat: THREE.MeshStandardMaterial;
+  engineMat: THREE.MeshStandardMaterial;
+  brakeDiscMat: THREE.MeshStandardMaterial;
+  tireMat: THREE.MeshStandardMaterial;
+  interiorMat: THREE.MeshStandardMaterial;
+  headlightMat: THREE.MeshStandardMaterial;
+  headlightLedMat: THREE.MeshStandardMaterial;
+  shadowMat: THREE.MeshBasicMaterial;
+  flameMat: THREE.MeshBasicMaterial;
+  flameInnerMat: THREE.MeshBasicMaterial;
+  glowGeo: THREE.SphereGeometry;
+}
+
+let sharedAssetsCache: SharedCarAssets | null = null;
+function getSharedCarAssets(): SharedCarAssets {
+  if (sharedAssetsCache) return sharedAssetsCache;
+  sharedAssetsCache = {
+    carbonTrimMat: new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.52,
+      metalness: 0.35,
+    }),
+    chromeMat: new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.96,
+      roughness: 0.1,
+    }),
+    engineMat: new THREE.MeshStandardMaterial({
+      color: 0xd4d4d8,
+      metalness: 0.88,
+      roughness: 0.22,
+    }),
+    brakeDiscMat: new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      metalness: 0.9,
+      roughness: 0.22,
+    }),
+    tireMat: new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      roughness: 0.86,
+      metalness: 0.04,
+    }),
+    interiorMat: new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.8,
+      metalness: 0.1,
+    }),
+    headlightMat: new THREE.MeshStandardMaterial({
+      color: 0xfefce8,
+      emissive: 0xfef08a,
+      emissiveIntensity: 1.6,
+      roughness: 0.15,
+    }),
+    headlightLedMat: new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 2.2,
+      roughness: 0.1,
+    }),
+    shadowMat: new THREE.MeshBasicMaterial({
+      color: 0x020617,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    }),
+    flameMat: new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+    }),
+    flameInnerMat: new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.95,
+    }),
+    glowGeo: new THREE.SphereGeometry(0.3, 10, 10),
+  };
+  return sharedAssetsCache;
+}
+
+function toMergeReadyGeo(src: THREE.BufferGeometry, worldRelMatrix: THREE.Matrix4): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  for (const name of Object.keys(g.attributes)) {
+    if (name !== 'position' && name !== 'normal' && name !== 'uv') {
+      g.deleteAttribute(name);
+    }
+  }
+  if (!g.getAttribute('normal')) {
+    g.computeVertexNormals();
+  }
+  if (!g.getAttribute('uv')) {
+    const count = g.getAttribute('position').count;
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  }
+  g.applyMatrix4(worldRelMatrix);
+  return g;
+}
+
+function mergeStaticGroupByMaterial(
+  group: THREE.Group,
+  disposables: Array<{ dispose: () => void }>,
+): void {
+  group.updateMatrixWorld(true);
+  const invGroup = group.matrixWorld.clone().invert();
+  const relMatrix = new THREE.Matrix4();
+
+  interface Bucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    meshes: THREE.Mesh[];
+  }
+  const buckets = new Map<string, Bucket>();
+  const matIds = new Map<THREE.Material, number>();
+  let nextMatId = 1;
+
+  const collect = (obj: THREE.Object3D) => {
+    if (obj.userData.skipMerge) return;
+    if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh)) {
+      const mat = obj.material as THREE.Material;
+      if (!Array.isArray(mat)) {
+        let mid = matIds.get(mat);
+        if (!mid) {
+          mid = nextMatId++;
+          matIds.set(mat, mid);
+        }
+        const key = `${mid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            material: mat,
+            castShadow: obj.castShadow,
+            receiveShadow: obj.receiveShadow,
+            meshes: [],
+          };
+          buckets.set(key, bucket);
+        }
+        bucket.meshes.push(obj);
+      }
+    }
+    for (const child of obj.children) {
+      collect(child);
+    }
+  };
+
+  for (const child of group.children) {
+    collect(child);
+  }
+
+  for (const bucket of buckets.values()) {
+    if (bucket.meshes.length < 2) continue;
+    const geos: THREE.BufferGeometry[] = [];
+    for (const m of bucket.meshes) {
+      relMatrix.multiplyMatrices(invGroup, m.matrixWorld);
+      geos.push(toMergeReadyGeo(m.geometry, relMatrix));
+    }
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (!merged) continue;
+
+    disposables.push(merged);
+    for (const m of bucket.meshes) {
+      m.parent?.remove(m);
+    }
+    const mergedMesh = new THREE.Mesh(merged, bucket.material);
+    mergedMesh.castShadow = bucket.castShadow;
+    mergedMesh.receiveShadow = bucket.receiveShadow;
+    group.add(mergedMesh);
+  }
+
+  // Limpiar subgrupos vacíos que hayan quedado sin hijos (p.ej. steeringWheel tras fusionar sus mallas)
+  for (let i = group.children.length - 1; i >= 0; i -= 1) {
+    const c = group.children[i];
+    if (c.type === 'Group' && !c.userData.skipMerge && c.children.length === 0) {
+      group.remove(c);
+    }
+  }
 }
 
 /**
@@ -67,6 +251,8 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
   const spoilerOpt = getRacing3DSpoilerById(options.spoilerId ?? 'serie');
   const d = def.dimensions;
   const castShadow = options.castShadow ?? true;
+  const litePbr = options.litePbr ?? false;
+  const shared = getSharedCarAssets();
 
   const disposables: Array<{ dispose: () => void }> = [];
   const trackRes = <T extends { dispose: () => void }>(r: T): T => {
@@ -77,58 +263,54 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
   const root = new THREE.Group();
   root.rotation.order = 'YXZ';
 
-  // 1. MATERIALES CALIBRADOS PBR FÍSICOS
-  const bodyPaintMat = trackRes(
-    new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(colorOpt.hex),
-      metalness: finishOpt.metalness,
-      roughness: finishOpt.roughness,
-      clearcoat: finishOpt.clearcoat ?? 0.8,
-      clearcoatRoughness: finishOpt.clearcoatRoughness ?? 0.08,
-      sheen: finishOpt.sheen ?? 0.0,
-      sheenColor: finishOpt.sheen ? new THREE.Color(0xe0e7ff) : undefined,
-      iridescence: finishOpt.iridescence ?? 0.0,
-      iridescenceIOR: 1.6,
-    }),
+  // 1. MATERIALES CALIBRADOS PBR FÍSICOS (o PBR rápido en pantalla dividida masiva / calidad baja)
+  const bodyPaintMat: THREE.Material = trackRes(
+    litePbr
+      ? new THREE.MeshStandardMaterial({
+          color: new THREE.Color(colorOpt.hex),
+          metalness: Math.min(0.95, finishOpt.metalness + 0.12),
+          roughness: Math.max(0.08, finishOpt.roughness * 0.72),
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(colorOpt.hex),
+          metalness: finishOpt.metalness,
+          roughness: finishOpt.roughness,
+          clearcoat: finishOpt.clearcoat ?? 0.8,
+          clearcoatRoughness: finishOpt.clearcoatRoughness ?? 0.08,
+          sheen: finishOpt.sheen ?? 0.0,
+          ...(finishOpt.sheen ? { sheenColor: new THREE.Color(0xe0e7ff) } : {}),
+          iridescence: finishOpt.iridescence ?? 0.0,
+          iridescenceIOR: 1.6,
+        }),
   );
 
-  const carbonTrimMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0x111827,
-      roughness: 0.52,
-      metalness: 0.35,
-    }),
+  const carbonTrimMat = shared.carbonTrimMat;
+
+  const glassMat: THREE.Material = trackRes(
+    litePbr
+      ? new THREE.MeshStandardMaterial({
+          color: new THREE.Color(tintOpt.hex),
+          metalness: 0.3,
+          roughness: 0.08,
+          transparent: true,
+          opacity: tintOpt.opacity,
+          depthWrite: true,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: new THREE.Color(tintOpt.hex),
+          metalness: 0.15,
+          roughness: 0.04,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          transparent: true,
+          opacity: tintOpt.opacity,
+          reflectivity: 0.95,
+          depthWrite: true,
+        }),
   );
 
-  const glassMat = trackRes(
-    new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(tintOpt.hex),
-      metalness: 0.15,
-      roughness: 0.04,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      transparent: true,
-      opacity: tintOpt.opacity,
-      reflectivity: 0.95,
-      depthWrite: true,
-    }),
-  );
-
-  const chromeMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      metalness: 0.96,
-      roughness: 0.1,
-    }),
-  );
-
-  const engineMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0xd4d4d8,
-      metalness: 0.88,
-      roughness: 0.22,
-    }),
-  );
+  const chromeMat = shared.chromeMat;
+  const engineMat = shared.engineMat;
 
   const rimMat = trackRes(
     new THREE.MeshStandardMaterial({
@@ -146,47 +328,11 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
     }),
   );
 
-  const brakeDiscMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0x94a3b8,
-      metalness: 0.9,
-      roughness: 0.22,
-    }),
-  );
-
-  const tireMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0x18181b,
-      roughness: 0.86,
-      metalness: 0.04,
-    }),
-  );
-
-  const interiorMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0x0f172a,
-      roughness: 0.8,
-      metalness: 0.1,
-    }),
-  );
-
-  const headlightMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0xfefce8,
-      emissive: 0xfef08a,
-      emissiveIntensity: 1.6,
-      roughness: 0.15,
-    }),
-  );
-
-  const headlightLedMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      color: 0xe0f2fe,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 2.2,
-      roughness: 0.1,
-    }),
-  );
+  const brakeDiscMat = shared.brakeDiscMat;
+  const tireMat = shared.tireMat;
+  const interiorMat = shared.interiorMat;
+  const headlightMat = shared.headlightMat;
+  const headlightLedMat = shared.headlightLedMat;
 
   const brakeLightMat = trackRes(
     new THREE.MeshStandardMaterial({
@@ -209,18 +355,10 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
   );
 
   // Sombra de contacto suave en el suelo
-  const shadowGeo = trackRes(new THREE.CircleGeometry(d.width * 0.75, 24));
+  const shadowGeo = trackRes(new THREE.CircleGeometry(d.width * 0.75, 20));
   shadowGeo.rotateX(-Math.PI / 2);
   shadowGeo.scale(1, 1, d.length / d.width);
-  const shadowMat = trackRes(
-    new THREE.MeshBasicMaterial({
-      color: 0x020617,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-    }),
-  );
-  const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+  const contactShadow = new THREE.Mesh(shadowGeo, shared.shadowMat);
   contactShadow.position.y = 0.03;
   root.add(contactShadow);
 
@@ -841,25 +979,14 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
   // 7. LLAMAS DE TURBO Y DESTELLOS DE DERRAPE
   // ==========================================
   const boostFlameGroup = new THREE.Group();
+  boostFlameGroup.userData.skipMerge = true;
   boostFlameGroup.visible = false;
   const flameOuterGeo = trackRes(new THREE.ConeGeometry(0.12, 0.8, 10));
   flameOuterGeo.rotateX(-Math.PI / 2);
-  const flameMat = trackRes(
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.9,
-    }),
-  );
+  const flameMat = shared.flameMat;
   const flameInnerGeo = trackRes(new THREE.ConeGeometry(0.065, 0.5, 8));
   flameInnerGeo.rotateX(-Math.PI / 2);
-  const flameInnerMat = trackRes(
-    new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
-      transparent: true,
-      opacity: 0.95,
-    }),
-  );
+  const flameInnerMat = shared.flameInnerMat;
 
   const flameOffsets = isSupercar
     ? [-0.22, -0.07, 0.07, 0.22]
@@ -875,10 +1002,10 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
     inner.position.set(px, flameY, -halfLen - 0.38);
     boostFlameGroup.add(outer, inner);
   }
+  mergeStaticGroupByMaterial(boostFlameGroup, disposables);
   chassisTiltGroup.add(boostFlameGroup);
 
   // Destellos de derrape
-  const glowGeo = trackRes(new THREE.SphereGeometry(0.3, 10, 10));
   const driftGlowMat = trackRes(
     new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -886,8 +1013,8 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
       opacity: 0.85,
     }),
   );
-  const driftGlowLeft = new THREE.Mesh(glowGeo, driftGlowMat);
-  const driftGlowRight = new THREE.Mesh(glowGeo, driftGlowMat);
+  const driftGlowLeft = new THREE.Mesh(shared.glowGeo, driftGlowMat);
+  const driftGlowRight = new THREE.Mesh(shared.glowGeo, driftGlowMat);
   driftGlowLeft.position.set(d.trackWidth * 0.5, 0.14, wheelZRear - 0.2);
   driftGlowRight.position.set(-d.trackWidth * 0.5, 0.14, wheelZRear - 0.2);
   driftGlowLeft.visible = false;
@@ -1029,8 +1156,12 @@ export function buildRealisticCarMesh(options: BuildCarOptions): CarVisualHandle
       }
     }
 
+    mergeStaticGroupByMaterial(wg, disposables);
     return wg;
   };
+
+  // Fusionar submallas estáticas de la carrocería por material para reducir drásticamente draw calls
+  mergeStaticGroupByMaterial(chassisTiltGroup, disposables);
 
   const frontLeftPivot = new THREE.Group();
   frontLeftPivot.position.set(d.trackWidth * 0.5, d.wheelRadius, wheelZFront);

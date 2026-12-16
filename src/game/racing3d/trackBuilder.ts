@@ -547,47 +547,90 @@ export function buildTrackScene3D(
     }),
   );
 
+  const structDummy = new THREE.Object3D();
+
   if (!track.terrainGrid) {
-    // Metrópolis Neón: mantener exactamente los arcos y pilares originales
+    // Metrópolis Neón: mantener exactamente los arcos y pilares originales agrupados en InstancedMesh / Merge
+    const pierTransforms: { px: number; py: number; pz: number; h: number }[] = [];
+    const archGeos: THREE.BufferGeometry[] = [];
+    const stripTransforms: { x: number; y: number; z: number; yaw: number }[] = [];
+
     for (let i = 0; i < track.samples.length; i += 6) {
       const s = track.samples[i];
       if (s.isBridge && s.y > 3.5) {
         const pierH = Math.max(2, s.y - (pal.waterOrLavaHex ? pal.waterLevelY : -1) + 1.5);
         for (const side of [-1, 1]) {
-          const pier = new THREE.Mesh(pierGeo, pierMat);
-          pier.scale.set(1, pierH, 1);
-          pier.position.set(
-            s.x + s.rx * side * (s.halfWidth * 0.75),
-            s.y - pierH * 0.5 - 0.3,
-            s.z + s.rz * side * (s.halfWidth * 0.75),
-          );
-          group.add(pier);
+          pierTransforms.push({
+            px: s.x + s.rx * side * (s.halfWidth * 0.75),
+            py: s.y - pierH * 0.5 - 0.3,
+            pz: s.z + s.rz * side * (s.halfWidth * 0.75),
+            h: pierH,
+          });
         }
       }
       if (s.isTunnel && i % 8 === 0) {
-        const archGeo = trackRes(
-          new THREE.TorusGeometry(s.halfWidth + s.shoulderWidth + 0.4, 1.15, 8, 16, Math.PI),
-        );
-        const arch = new THREE.Mesh(archGeo, tunnelArchMat);
-        arch.position.set(s.x, s.y - 0.2, s.z);
-        arch.rotation.order = 'YXZ';
-        arch.rotation.y = Math.atan2(s.tx, s.tz);
-        group.add(arch);
+        const rawArch = new THREE.TorusGeometry(s.halfWidth + s.shoulderWidth + 0.4, 1.15, 8, 16, Math.PI);
+        structDummy.position.set(s.x, s.y - 0.2, s.z);
+        structDummy.rotation.order = 'YXZ';
+        structDummy.rotation.set(0, Math.atan2(s.tx, s.tz), 0);
+        structDummy.scale.setScalar(1);
+        structDummy.updateMatrix();
+        const readyArch = toTrackMergeReadyGeo(rawArch, structDummy.matrix);
+        rawArch.dispose();
+        archGeos.push(readyArch);
 
-        const stripGeo = trackRes(new THREE.BoxGeometry(3.2, 0.22, 0.8));
-        const strip = new THREE.Mesh(stripGeo, tunnelLightMat);
-        strip.position.set(s.x, s.y + s.halfWidth + 1.2, s.z);
-        strip.rotation.y = Math.atan2(s.tx, s.tz);
-        group.add(strip);
+        stripTransforms.push({
+          x: s.x,
+          y: s.y + s.halfWidth + 1.2,
+          z: s.z,
+          yaw: Math.atan2(s.tx, s.tz),
+        });
       }
     }
+
+    if (pierTransforms.length > 0) {
+      const pierInst = new THREE.InstancedMesh(pierGeo, pierMat, pierTransforms.length);
+      pierTransforms.forEach((pt, idx) => {
+        structDummy.position.set(pt.px, pt.py, pt.pz);
+        structDummy.rotation.set(0, 0, 0);
+        structDummy.scale.set(1, pt.h, 1);
+        structDummy.updateMatrix();
+        pierInst.setMatrixAt(idx, structDummy.matrix);
+      });
+      group.add(finalizeInstancedMesh(pierInst));
+    }
+
+    if (archGeos.length > 0) {
+      const mergedArch = mergeGeometries(archGeos, false);
+      for (const g of archGeos) g.dispose();
+      if (mergedArch) {
+        group.add(new THREE.Mesh(trackRes(mergedArch), tunnelArchMat));
+      }
+    }
+
+    if (stripTransforms.length > 0) {
+      const stripGeo = trackRes(new THREE.BoxGeometry(3.2, 0.22, 0.8));
+      const stripInst = new THREE.InstancedMesh(stripGeo, tunnelLightMat, stripTransforms.length);
+      stripTransforms.forEach((st, idx) => {
+        structDummy.position.set(st.x, st.y, st.z);
+        structDummy.rotation.set(0, st.yaw, 0);
+        structDummy.scale.setScalar(1);
+        structDummy.updateMatrix();
+        stripInst.setMatrixAt(idx, structDummy.matrix);
+      });
+      group.add(finalizeInstancedMesh(stripInst));
+    }
   } else {
-    // Circuitos mejorados: pilares anclados al terreno real + vigas transversales + barandales de puente
+    // Circuitos mejorados: pilares anclados al terreno real + vigas transversales + barandales de puente en InstancedMesh
     const crossBeamGeo = trackRes(new THREE.BoxGeometry(1, 1.2, 1.2));
     const railPostGeo = trackRes(new THREE.BoxGeometry(0.45, 2.2, 0.45));
     const railMat = trackRes(
       new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.45, roughness: 0.4 }),
     );
+
+    const pierItems: { x: number; y: number; z: number; h: number }[] = [];
+    const beamItems: { x: number; y: number; z: number; yaw: number; w: number }[] = [];
+    const postItems: { x: number; y: number; z: number; yaw: number }[] = [];
 
     for (let i = 0; i < track.samples.length; i += 8) {
       const s = track.samples[i];
@@ -601,37 +644,66 @@ export function buildTrackScene3D(
         sampleTerrainGridHeight(track.terrainGrid, rightPx, rightPz),
       );
       const pierH = Math.max(3, s.y - minFootY + 2.5);
+      const yaw = Math.atan2(s.tx, s.tz);
 
-      for (const [px, pz] of [
-        [leftPx, leftPz],
-        [rightPx, rightPz],
-      ]) {
-        const pier = new THREE.Mesh(pierGeo, pierMat);
-        pier.scale.set(1.25, pierH, 1.25);
-        pier.position.set(px, s.y - pierH * 0.5 - 0.35, pz);
-        group.add(pier);
-      }
+      pierItems.push(
+        { x: leftPx, y: s.y - pierH * 0.5 - 0.35, z: leftPz, h: pierH },
+        { x: rightPx, y: s.y - pierH * 0.5 - 0.35, z: rightPz, h: pierH },
+      );
+      beamItems.push({ x: s.x, y: s.y - 1.1, z: s.z, yaw, w: s.halfWidth * 1.65 });
 
-      const beam = new THREE.Mesh(crossBeamGeo, pierMat);
-      beam.scale.set(s.halfWidth * 1.65, 1, 1);
-      beam.position.set(s.x, s.y - 1.1, s.z);
-      beam.rotation.y = Math.atan2(s.tx, s.tz);
-      group.add(beam);
-
+      const edgeDist = s.halfWidth + s.shoulderWidth + 0.15;
       for (const side of [-1, 1]) {
-        const post = new THREE.Mesh(railPostGeo, railMat);
-        const edgeDist = s.halfWidth + s.shoulderWidth + 0.15;
-        post.position.set(
-          s.x + s.rx * side * edgeDist,
-          s.y + 1.35,
-          s.z + s.rz * side * edgeDist,
-        );
-        post.rotation.y = Math.atan2(s.tx, s.tz);
-        group.add(post);
+        postItems.push({
+          x: s.x + s.rx * side * edgeDist,
+          y: s.y + 1.35,
+          z: s.z + s.rz * side * edgeDist,
+          yaw,
+        });
       }
     }
 
-    // Túneles continuos cubiertos + portales de piedra/hormigón + luces interiores orientadas
+    if (pierItems.length > 0) {
+      const pierInst = new THREE.InstancedMesh(pierGeo, pierMat, pierItems.length);
+      pierItems.forEach((p, idx) => {
+        structDummy.position.set(p.x, p.y, p.z);
+        structDummy.rotation.set(0, 0, 0);
+        structDummy.scale.set(1.25, p.h, 1.25);
+        structDummy.updateMatrix();
+        pierInst.setMatrixAt(idx, structDummy.matrix);
+      });
+      group.add(finalizeInstancedMesh(pierInst));
+    }
+
+    if (beamItems.length > 0) {
+      const beamInst = new THREE.InstancedMesh(crossBeamGeo, pierMat, beamItems.length);
+      beamItems.forEach((b, idx) => {
+        structDummy.position.set(b.x, b.y, b.z);
+        structDummy.rotation.set(0, b.yaw, 0);
+        structDummy.scale.set(b.w, 1, 1);
+        structDummy.updateMatrix();
+        beamInst.setMatrixAt(idx, structDummy.matrix);
+      });
+      group.add(finalizeInstancedMesh(beamInst));
+    }
+
+    if (postItems.length > 0) {
+      const postInst = new THREE.InstancedMesh(railPostGeo, railMat, postItems.length);
+      postItems.forEach((p, idx) => {
+        structDummy.position.set(p.x, p.y, p.z);
+        structDummy.rotation.set(0, p.yaw, 0);
+        structDummy.scale.setScalar(1);
+        structDummy.updateMatrix();
+        postInst.setMatrixAt(idx, structDummy.matrix);
+      });
+      group.add(finalizeInstancedMesh(postInst));
+    }
+
+    // Túneles continuos cubiertos + portales fusionados + luces interiores en InstancedMesh
+    const tunnelGeos: THREE.BufferGeometry[] = [];
+    const tunnelLights: { x: number; y: number; z: number; pitch: number; yaw: number; roll: number }[] = [];
+    const identityMat = new THREE.Matrix4();
+
     let runStart = -1;
     for (let i = 0; i <= track.samples.length; i += 1) {
       const inTunnel = i < track.samples.length && track.samples[i].isTunnel;
@@ -640,41 +712,70 @@ export function buildTrackScene3D(
       } else if (!inTunnel && runStart !== -1) {
         const runEnd = i - 1;
         if (runEnd - runStart >= 2) {
-          const tubeGeo = trackRes(buildContinuousTunnelTubeGeometry(track.samples, runStart, runEnd));
-          const tubeMesh = new THREE.Mesh(tubeGeo, tunnelArchMat);
-          group.add(tubeMesh);
+          const rawTube = buildContinuousTunnelTubeGeometry(track.samples, runStart, runEnd);
+          tunnelGeos.push(toTrackMergeReadyGeo(rawTube, identityMat));
+          rawTube.dispose();
 
-          // Portales sólidos de entrada y salida
+          // Portales sólidos de entrada y salida fusionados a la misma malla del túnel
           for (const portalIdx of [runStart, runEnd]) {
             const ps = track.samples[portalIdx];
-            const portalGeo = trackRes(
-              new THREE.TorusGeometry(ps.halfWidth + ps.shoulderWidth + 0.6, 1.85, 8, 18, Math.PI),
+            const rawPortal = new THREE.TorusGeometry(
+              ps.halfWidth + ps.shoulderWidth + 0.6,
+              1.85,
+              8,
+              18,
+              Math.PI,
             );
-            const portalMesh = new THREE.Mesh(portalGeo, tunnelArchMat);
-            portalMesh.position.set(ps.x, ps.y - 0.35, ps.z);
-            portalMesh.rotation.order = 'YXZ';
-            portalMesh.rotation.set(-ps.slopeRad, Math.atan2(ps.tx, ps.tz), ps.bankRad);
-            group.add(portalMesh);
+            structDummy.position.set(ps.x, ps.y - 0.35, ps.z);
+            structDummy.rotation.order = 'YXZ';
+            structDummy.rotation.set(-ps.slopeRad, Math.atan2(ps.tx, ps.tz), ps.bankRad);
+            structDummy.scale.setScalar(1);
+            structDummy.updateMatrix();
+            tunnelGeos.push(toTrackMergeReadyGeo(rawPortal, structDummy.matrix));
+            rawPortal.dispose();
           }
 
-          // Tiras de iluminación en la clave del túnel
-          const stripGeo = trackRes(new THREE.BoxGeometry(3.8, 0.25, 1.4));
           for (let ti = runStart + 2; ti < runEnd - 1; ti += 5) {
             const ts = track.samples[ti];
             const roofH = (ts.halfWidth + ts.shoulderWidth + 0.55) * 0.78 - 0.55;
-            const strip = new THREE.Mesh(stripGeo, tunnelLightMat);
-            strip.position.set(ts.x + ts.nx * roofH, ts.y + ts.ny * roofH, ts.z + ts.nz * roofH);
-            strip.rotation.order = 'YXZ';
-            strip.rotation.set(-ts.slopeRad, Math.atan2(ts.tx, ts.tz), ts.bankRad);
-            group.add(strip);
+            tunnelLights.push({
+              x: ts.x + ts.nx * roofH,
+              y: ts.y + ts.ny * roofH,
+              z: ts.z + ts.nz * roofH,
+              pitch: -ts.slopeRad,
+              yaw: Math.atan2(ts.tx, ts.tz),
+              roll: ts.bankRad,
+            });
           }
         }
         runStart = -1;
       }
     }
+
+    if (tunnelGeos.length > 0) {
+      const mergedTunnel = mergeGeometries(tunnelGeos, false);
+      for (const g of tunnelGeos) g.dispose();
+      if (mergedTunnel) {
+        group.add(new THREE.Mesh(trackRes(mergedTunnel), tunnelArchMat));
+      }
+    }
+
+    if (tunnelLights.length > 0) {
+      const stripGeo = trackRes(new THREE.BoxGeometry(3.8, 0.25, 1.4));
+      const stripInst = new THREE.InstancedMesh(stripGeo, tunnelLightMat, tunnelLights.length);
+      tunnelLights.forEach((tl, idx) => {
+        structDummy.position.set(tl.x, tl.y, tl.z);
+        structDummy.rotation.order = 'YXZ';
+        structDummy.rotation.set(tl.pitch, tl.yaw, tl.roll);
+        structDummy.scale.setScalar(1);
+        structDummy.updateMatrix();
+        stripInst.setMatrixAt(idx, structDummy.matrix);
+      });
+      group.add(finalizeInstancedMesh(stripInst));
+    }
   }
 
-  // 8. Zonas de Turbo y Rampas de salto
+  // 8. Zonas de Turbo (InstancedMesh único) y Rampas de salto (malla fusionada única)
   const boostTex = getBoostPadTexture(pal.accentHex);
   const boostMat = trackRes(
     new THREE.MeshBasicMaterial({
@@ -682,45 +783,58 @@ export function buildTrackScene3D(
     }),
   );
   const boostMeshes: THREE.Mesh[] = [];
-  for (const pad of track.boostPads) {
-    const padGeo = trackRes(new THREE.PlaneGeometry(pad.width, pad.length));
-    padGeo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(padGeo, boostMat);
-    mesh.position.set(pad.x, pad.y + 0.06, pad.z);
-    mesh.rotation.order = 'YXZ';
-    mesh.rotation.set(pad.pitch, pad.yaw, pad.roll);
-    group.add(mesh);
-    boostMeshes.push(mesh);
+  if (track.boostPads.length > 0) {
+    const unitPadGeo = trackRes(new THREE.PlaneGeometry(1, 1));
+    unitPadGeo.rotateX(-Math.PI / 2);
+    const boostInst = new THREE.InstancedMesh(unitPadGeo, boostMat, track.boostPads.length);
+    track.boostPads.forEach((pad, idx) => {
+      structDummy.position.set(pad.x, pad.y + 0.06, pad.z);
+      structDummy.rotation.order = 'YXZ';
+      structDummy.rotation.set(pad.pitch, pad.yaw, pad.roll);
+      structDummy.scale.set(pad.width, 1, pad.length);
+      structDummy.updateMatrix();
+      boostInst.setMatrixAt(idx, structDummy.matrix);
+    });
+    group.add(finalizeInstancedMesh(boostInst));
+    boostMeshes.push(boostInst);
   }
 
-  const rampMat = trackRes(
-    new THREE.MeshStandardMaterial({
-      map: getRampTexture(),
-      roughness: 0.45,
-      metalness: 0.2,
-    }),
-  );
-  for (const ramp of track.ramps) {
-    const wedgeShape = new THREE.Shape();
-    wedgeShape.moveTo(-ramp.length * 0.5, 0);
-    wedgeShape.lineTo(ramp.length * 0.5, 0);
-    wedgeShape.lineTo(ramp.length * 0.5, 1.45);
-    wedgeShape.closePath();
-
-    const wedgeGeo = trackRes(
-      new THREE.ExtrudeGeometry(wedgeShape, {
-        depth: ramp.width,
-        bevelEnabled: false,
+  if (track.ramps.length > 0) {
+    const rampMat = trackRes(
+      new THREE.MeshStandardMaterial({
+        map: getRampTexture(),
+        roughness: 0.45,
+        metalness: 0.2,
       }),
     );
-    wedgeGeo.translate(0, 0, -ramp.width * 0.5);
-    wedgeGeo.rotateY(-Math.PI / 2);
+    const rampGeos: THREE.BufferGeometry[] = [];
+    for (const ramp of track.ramps) {
+      const wedgeShape = new THREE.Shape();
+      wedgeShape.moveTo(-ramp.length * 0.5, 0);
+      wedgeShape.lineTo(ramp.length * 0.5, 0);
+      wedgeShape.lineTo(ramp.length * 0.5, 1.45);
+      wedgeShape.closePath();
 
-    const mesh = new THREE.Mesh(wedgeGeo, rampMat);
-    mesh.position.set(ramp.x, ramp.y, ramp.z);
-    mesh.rotation.order = 'YXZ';
-    mesh.rotation.set(ramp.pitch, ramp.yaw, ramp.roll);
-    group.add(mesh);
+      const rawWedge = new THREE.ExtrudeGeometry(wedgeShape, {
+        depth: ramp.width,
+        bevelEnabled: false,
+      });
+      rawWedge.translate(0, 0, -ramp.width * 0.5);
+      rawWedge.rotateY(-Math.PI / 2);
+
+      structDummy.position.set(ramp.x, ramp.y, ramp.z);
+      structDummy.rotation.order = 'YXZ';
+      structDummy.rotation.set(ramp.pitch, ramp.yaw, ramp.roll);
+      structDummy.scale.setScalar(1);
+      structDummy.updateMatrix();
+      rampGeos.push(toTrackMergeReadyGeo(rawWedge, structDummy.matrix));
+      rawWedge.dispose();
+    }
+    const mergedRamps = mergeGeometries(rampGeos, false);
+    for (const g of rampGeos) g.dispose();
+    if (mergedRamps) {
+      group.add(new THREE.Mesh(trackRes(mergedRamps), rampMat));
+    }
   }
 
   // 9. Escenario 3D por bioma
@@ -741,6 +855,69 @@ export function buildTrackScene3D(
       }
     },
   };
+}
+
+function toTrackMergeReadyGeo(
+  src: THREE.BufferGeometry,
+  matrix: THREE.Matrix4,
+): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  for (const name of Object.keys(g.attributes)) {
+    if (name !== 'position' && name !== 'normal' && name !== 'uv') {
+      g.deleteAttribute(name);
+    }
+  }
+  if (!g.getAttribute('normal')) {
+    g.computeVertexNormals();
+  }
+  if (!g.getAttribute('uv')) {
+    const count = g.getAttribute('position').count;
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+  }
+  g.applyMatrix4(matrix);
+  return g;
+}
+
+function mergeGroupChildrenByMaterial(
+  targetGroup: THREE.Group,
+  trackRes: <T extends { dispose: () => void }>(r: T) => T,
+): void {
+  targetGroup.updateMatrixWorld(true);
+  const rootInv = targetGroup.matrixWorld.clone().invert();
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const toRemove: THREE.Mesh[] = [];
+
+  for (const child of targetGroup.children) {
+    if (!(child instanceof THREE.Mesh) || Array.isArray(child.material)) continue;
+    const relMatrix = new THREE.Matrix4().multiplyMatrices(rootInv, child.matrixWorld);
+    const ready = toTrackMergeReadyGeo(child.geometry, relMatrix);
+    const list = buckets.get(child.material);
+    if (list) list.push(ready);
+    else buckets.set(child.material, [ready]);
+    toRemove.push(child);
+  }
+
+  if (toRemove.length <= 1) {
+    for (const geos of buckets.values()) {
+      for (const g of geos) g.dispose();
+    }
+    return;
+  }
+
+  for (const m of toRemove) {
+    targetGroup.remove(m);
+  }
+  for (const [mat, geos] of buckets) {
+    if (geos.length === 1) {
+      targetGroup.add(new THREE.Mesh(trackRes(geos[0]), mat));
+    } else {
+      const merged = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (merged) {
+        targetGroup.add(new THREE.Mesh(trackRes(merged), mat));
+      }
+    }
+  }
 }
 
 /**
@@ -785,8 +962,7 @@ function buildLegacyMetropolisProps(
       dummy.updateMatrix();
       inst.setMatrixAt(idx, dummy.matrix);
     });
-    inst.instanceMatrix.needsUpdate = true;
-    parent.add(inst);
+    parent.add(finalizeInstancedMesh(inst));
   }
 
   const lamps = [...(byKind.get('lamp') ?? []), ...(byKind.get('billboard') ?? [])];
@@ -809,23 +985,13 @@ function buildLegacyMetropolisProps(
       dummy.updateMatrix();
       bulbInst.setMatrixAt(idx, dummy.matrix);
     });
-    poleInst.instanceMatrix.needsUpdate = true;
-    bulbInst.instanceMatrix.needsUpdate = true;
-    parent.add(poleInst, bulbInst);
+    parent.add(finalizeInstancedMesh(poleInst), finalizeInstancedMesh(bulbInst));
   }
 
   const neonSigns = byKind.get('neon_sign') ?? [];
-  for (const ns of neonSigns) {
-    const signGroup = new THREE.Group();
-    signGroup.position.set(ns.x, ns.y, ns.z);
-    signGroup.rotation.y = ns.yaw;
-    signGroup.scale.setScalar(ns.scale);
-
+  if (neonSigns.length > 0) {
     const frameGeo = trackRes(new THREE.BoxGeometry(11, 5.0, 0.4));
     const frameMat = trackRes(new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8 }));
-    const frame = new THREE.Mesh(frameGeo, frameMat);
-    signGroup.add(frame);
-
     const neonGlowGeo = trackRes(new THREE.BoxGeometry(10.2, 4.2, 0.5));
     const neonGlowMat = trackRes(
       new THREE.MeshStandardMaterial({
@@ -834,10 +1000,17 @@ function buildLegacyMetropolisProps(
         emissiveIntensity: 2.2,
       }),
     );
-    const glow = new THREE.Mesh(neonGlowGeo, neonGlowMat);
-    signGroup.add(glow);
-
-    parent.add(signGroup);
+    const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, neonSigns.length);
+    const glowInst = new THREE.InstancedMesh(neonGlowGeo, neonGlowMat, neonSigns.length);
+    neonSigns.forEach((ns, idx) => {
+      dummy.position.set(ns.x, ns.y, ns.z);
+      dummy.rotation.set(0, ns.yaw, 0);
+      dummy.scale.setScalar(ns.scale);
+      dummy.updateMatrix();
+      frameInst.setMatrixAt(idx, dummy.matrix);
+      glowInst.setMatrixAt(idx, dummy.matrix);
+    });
+    parent.add(finalizeInstancedMesh(frameInst), finalizeInstancedMesh(glowInst));
   }
 }
 
@@ -1385,6 +1558,7 @@ function buildEnhancedBiomeProps(
       col.position.set(4.5, 4.7, cz);
       gsGroup.add(col);
     }
+    mergeGroupChildrenByMaterial(gsGroup, trackRes);
     parent.add(gsGroup);
   }
 
@@ -1433,6 +1607,7 @@ function buildEnhancedBiomeProps(
     dome.position.y = 27;
     lhGroup.add(dome);
 
+    mergeGroupChildrenByMaterial(lhGroup, trackRes);
     parent.add(lhGroup);
   }
 
@@ -1476,6 +1651,7 @@ function buildEnhancedBiomeProps(
     sail.position.set(0, 2.5, 0.4);
     yachtGroup.add(sail);
 
+    mergeGroupChildrenByMaterial(yachtGroup, trackRes);
     parent.add(yachtGroup);
   }
 
@@ -1507,6 +1683,7 @@ function buildEnhancedBiomeProps(
     cap.position.set(0, 18.6, 0);
 
     archGroup.add(span, cap);
+    mergeGroupChildrenByMaterial(archGroup, trackRes);
     parent.add(archGroup);
   }
 
@@ -1554,6 +1731,7 @@ function buildEnhancedBiomeProps(
     stream.rotation.x = -0.09;
     wfGroup.add(stream);
 
+    mergeGroupChildrenByMaterial(wfGroup, trackRes);
     parent.add(wfGroup);
   }
 }
