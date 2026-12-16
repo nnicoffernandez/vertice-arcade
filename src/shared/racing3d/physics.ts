@@ -21,6 +21,27 @@ import type {
 import { getRacing3DVehicleById } from './vehicles.ts';
 
 export const GRAVITY_MPS2 = 28.0;
+export const MAX_ABSOLUTE_SPEED_KMH = 250;
+export const MAX_ABSOLUTE_SPEED_MPS = MAX_ABSOLUTE_SPEED_KMH / 3.6;
+
+export function clampHorizontalVelocity(car: CarPhysicsEntity): void {
+  const horizSpeed = Math.hypot(car.vx, car.vz);
+  if (horizSpeed > MAX_ABSOLUTE_SPEED_MPS && horizSpeed > 1e-6) {
+    const scale = MAX_ABSOLUTE_SPEED_MPS / horizSpeed;
+    car.vx *= scale;
+    car.vz *= scale;
+  }
+}
+
+export function syncCarSpeedStats(car: CarPhysicsEntity): void {
+  clampHorizontalVelocity(car);
+  car.speed = Math.hypot(car.vx, car.vz);
+  car.forwardSpeed = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
+  const kmh = Math.min(MAX_ABSOLUTE_SPEED_KMH, Math.round(car.speed * 3.6));
+  if (kmh > car.topSpeedKmh) {
+    car.topSpeedKmh = kmh;
+  }
+}
 
 export interface CarPhysicsEntity {
   playerId: string;
@@ -416,13 +437,18 @@ export function stepSingleCarPhysics(
     surfaceGrip *= 0.78;
   }
 
-  const turboMult = car.turboActive
-    ? phys.turboPower
-    : car.boostMs > 0
-      ? 1.28
-      : 1.0;
-  const bumpMult = car.bumpMs > 0 ? 0.8 : 1.0;
-  const effectiveMaxSpeed = phys.maxSpeed * surfaceCap * turboMult * bumpMult;
+  let turboMult = 1.0;
+  if (car.turboActive && car.boostMs > 0) {
+    turboMult = Math.max(phys.turboPower, 1.2) * 1.025;
+  } else if (car.turboActive) {
+    turboMult = phys.turboPower;
+  } else if (car.boostMs > 0) {
+    turboMult = 1.18;
+  }
+  const effectiveMaxSpeed = Math.min(
+    MAX_ABSOLUTE_SPEED_MPS,
+    phys.maxSpeed * surfaceCap * turboMult,
+  );
 
   // Aceleración, frenado, reversa e inclinación longitudinal (transferencia de peso)
   let targetAccelPitch = 0;
@@ -435,9 +461,9 @@ export function stepSingleCarPhysics(
     forwardSpeed += slopeGravity * dt;
 
     if (boostActive) {
-      const boostAccel = phys.accel * (car.turboActive ? 1.72 : 1.45);
+      const boostAccel = phys.accel * (car.turboActive ? 1.55 : 1.35);
       forwardSpeed += boostAccel * dt;
-      targetAccelPitch = -0.042;
+      targetAccelPitch = -0.038;
     } else if (activeInput.throttle) {
       // Curva de par: empuja fuerte desde abajo y progresa suavemente hacia la punta
       const speedNorm = clamp(forwardSpeed / Math.max(1, effectiveMaxSpeed), 0, 1);
@@ -465,7 +491,7 @@ export function stepSingleCarPhysics(
     }
 
     if (forwardSpeed > effectiveMaxSpeed) {
-      const overDrag = boostActive ? 36 : 22;
+      const overDrag = boostActive ? 42 : 28;
       forwardSpeed = Math.max(effectiveMaxSpeed, forwardSpeed - overDrag * dt);
     }
 
@@ -476,7 +502,7 @@ export function stepSingleCarPhysics(
     lateralSpeed *= Math.max(0, 1 - Math.min(0.95, lateralGrip * dt));
   }
 
-  // Reconstruir velocidad mundo XZ con la nueva orientación
+  // Reconstruir velocidad mundo XZ con la nueva orientación y límite físico absoluto (250 km/h)
   const nfx = Math.sin(car.yaw);
   const nfz = Math.cos(car.yaw);
   const nrx = -Math.cos(car.yaw);
@@ -484,6 +510,7 @@ export function stepSingleCarPhysics(
 
   car.vx = nfx * forwardSpeed + nrx * lateralSpeed;
   car.vz = nfz * forwardSpeed + nrz * lateralSpeed;
+  clampHorizontalVelocity(car);
 
   // Movimiento horizontal
   car.x += car.vx * dt;
@@ -559,45 +586,14 @@ export function stepSingleCarPhysics(
   car.suspVel += springAcc * dt;
   car.suspOffset = clamp(car.suspOffset + car.suspVel * dt, -0.22, 0.18);
 
-  // Límites laterales (barreras y guardrails suaves sin atascos)
-  const maxCorridor = sAfter.halfWidth + sAfter.shoulderWidth - phys.hitboxRadius * 0.45;
-  if (after.distFromCenter > maxCorridor) {
-    const signSide = after.lateralOffset >= 0 ? 1 : -1;
-    const clampedLat = signSide * maxCorridor;
-    car.x = sAfter.x + sAfter.rx * clampedLat;
-    car.z = sAfter.z + sAfter.rz * clampedLat;
-
-    // Normal exterior hacia el muro en XZ
-    const wallNx = sAfter.rx * signSide;
-    const wallNz = sAfter.rz * signSide;
-    const vn = car.vx * wallNx + car.vz * wallNz;
-
-    if (vn > 0) {
-      const restitution = vn > 14 ? 0.22 : 0.04;
-      car.vx -= (1 + restitution) * vn * wallNx;
-      car.vz -= (1 + restitution) * vn * wallNz;
-      const wallSlideRetention = vn > 18 ? 0.9 : 0.975;
-      car.vx *= wallSlideRetention;
-      car.vz *= wallSlideRetention;
-
-      // Redirigir suavemente la nariz hacia la tangente de la pista para deslizar limpio
-      const tangentYaw = Math.atan2(sAfter.tx, sAfter.tz);
-      const yawDiff = normalizeAngle(tangentYaw - car.yaw);
-      if (Math.abs(yawDiff) < Math.PI * 0.65 && forwardSpeed > 8) {
-        car.yaw = normalizeAngle(car.yaw + yawDiff * clamp(4.5 * dt, 0, 0.28));
-      }
-
-      if (vn > 20) {
-        car.bumpMs = Math.max(car.bumpMs, 220);
-      }
-    }
-  }
+  // Límites laterales (barreras y guardrails continuos con deslizamiento limpio sin tirones)
+  const sFinal = clampCarToTrackCorridor(car, track, dt, after);
 
   // Inclinación final de carrocería (terreno + transferencia de peso + rolido en curva)
   const targetGroundPitch = car.grounded
-    ? -sAfter.slopeRad
+    ? -sFinal.slopeRad
     : clamp(-car.vy * 0.025, -0.32, 0.32);
-  const targetGroundRoll = car.grounded ? -sAfter.bankRad : 0;
+  const targetGroundRoll = car.grounded ? -sFinal.bankRad : 0;
 
   const lateralG = clamp((steerInput * forwardSpeed) / 65, -1, 1);
   const targetRollOffset = -lateralG * 0.068 - (car.drifting ? car.driftDir * 0.04 : 0);
@@ -609,22 +605,98 @@ export function stepSingleCarPhysics(
   car.roll = lerp(car.roll, targetGroundRoll + car.bodyRollOffset, clamp(12 * dt, 0, 1));
 
   // Cinemática final y telemetría
-  car.speed = Math.hypot(car.vx, car.vz);
-  car.forwardSpeed = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
+  syncCarSpeedStats(car);
   const stepDist = Math.hypot(car.x - car.prevX, car.z - car.prevZ);
   car.distanceMeters += stepDist;
   car.wheelSpin = (car.wheelSpin + (car.forwardSpeed * dt) / Math.max(0.25, def.dimensions.wheelRadius)) % (Math.PI * 2);
-
-  const kmh = Math.round(car.speed * 3.6);
-  if (kmh > car.topSpeedKmh) {
-    car.topSpeedKmh = kmh;
-  }
 
   // Si cayera por debajo del mapa (seguridad) -> recuperar automáticamente
   if (car.y < -30) {
     recoverCarToTrack(car, track);
   }
   void raceElapsedMs;
+}
+
+export function clampCarToTrackCorridor(
+  car: CarPhysicsEntity,
+  track: Racing3DTrackDefinition,
+  dt: number,
+  precomputed?: ReturnType<typeof findClosestTrackSample3D>,
+): TrackSample3D {
+  const phys = getRacing3DVehicleById(car.vehicleId).physics;
+  const closest =
+    precomputed ?? findClosestTrackSample3D(track, car.x, car.y, car.z, car.nearestProgress);
+  const s = closest.sample;
+  const wallInset = Math.max(0.82, phys.hitboxRadius * 0.52);
+  const maxCorridor = s.halfWidth + s.shoulderWidth - wallInset;
+
+  if (closest.distFromCenter > maxCorridor) {
+    const signSide = closest.lateralOffset >= 0 ? 1 : -1;
+    // Normal exterior unitaria hacia la barrera en el plano XZ
+    const rawNx = s.rx * signSide;
+    const rawNz = s.rz * signSide;
+    const normLen = Math.hypot(rawNx, rawNz) || 1;
+    const wallNx = rawNx / normLen;
+    const wallNz = rawNz / normLen;
+
+    const penetration = closest.distFromCenter - maxCorridor;
+    car.x -= wallNx * penetration;
+    car.z -= wallNz * penetration;
+
+    const clampedLat = signSide * maxCorridor;
+    const clampedGroundY = s.y + s.ry * clampedLat;
+    if (car.grounded) {
+      car.y = clampedGroundY;
+    } else if (car.y < clampedGroundY) {
+      car.y = clampedGroundY;
+      car.vy = Math.max(0, car.vy);
+    }
+
+    const vn = car.vx * wallNx + car.vz * wallNz;
+    const fx = Math.sin(car.yaw);
+    const fz = Math.cos(car.yaw);
+    const noseIntoWall = fx * wallNx + fz * wallNz;
+
+    if (vn > 0) {
+      const vtX = car.vx - vn * wallNx;
+      const vtZ = car.vz - vn * wallNz;
+      const vtMag = Math.hypot(vtX, vtZ);
+      const hadBump = car.bumpMs > 0;
+      const reboundVn = vn > 18 && !hadBump ? -vn * 0.06 : 0;
+      const impactLoss = !hadBump && vn > 15 ? clamp((vn - 15) * 0.006, 0, 0.14) : 0;
+      const scrapeDrop = Math.min(12, vn * 0.45) * dt;
+      const newVtMag = Math.max(0, vtMag * (1 - impactLoss) - scrapeDrop);
+      const vtScale = vtMag > 1e-5 ? newVtMag / vtMag : 0;
+
+      car.vx = vtX * vtScale + reboundVn * wallNx;
+      car.vz = vtZ * vtScale + reboundVn * wallNz;
+
+      if (vn > 14) {
+        car.bumpMs = Math.max(car.bumpMs, 180);
+      }
+    }
+
+    // Alinear suavemente la trompa hacia la tangente de la pista cuando apoya contra la barrera para deslizar sin atascos
+    if (vn > 0 || noseIntoWall > 0.05) {
+      const tangentYaw = Math.atan2(s.tx, s.tz);
+      const yawDiff = normalizeAngle(tangentYaw - car.yaw);
+      const fwd = car.vx * fx + car.vz * fz;
+      if (Math.abs(yawDiff) < Math.PI * 0.72 && (fwd > 3 || car.input.throttle)) {
+        const pressure = Math.max(vn, noseIntoWall * Math.max(6, car.speed * 0.3));
+        const alignRate = clamp((3.6 + Math.min(7, pressure * 0.2)) * dt, 0, 0.14);
+        car.yaw = normalizeAngle(car.yaw + yawDiff * alignRate);
+        if (car.drifting) {
+          car.driftSlipAngle = lerp(car.driftSlipAngle, 0, clamp(6 * dt, 0, 0.35));
+        }
+      }
+    }
+
+    car.nearestProgress = s.progress;
+    car.offRoad = maxCorridor > s.halfWidth;
+  }
+
+  clampHorizontalVelocity(car);
+  return s;
 }
 
 export function resolveCarToCarCollisions3D(
@@ -680,6 +752,8 @@ export function resolveCarToCarCollisions3D(
         a.vz -= (nz * impulse * pushFactorA) / physA.mass;
         b.vx += (nx * impulse * pushFactorB) / physB.mass;
         b.vz += (nz * impulse * pushFactorB) / physB.mass;
+        clampHorizontalVelocity(a);
+        clampHorizontalVelocity(b);
 
         if (Math.abs(relNormal) > 16) {
           a.bumpMs = Math.max(a.bumpMs, 180);

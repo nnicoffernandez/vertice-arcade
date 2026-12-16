@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import {
+  clampCarToTrackCorridor,
   createGridCarEntity,
   resolveCarToCarCollisions3D,
   stepSingleCarPhysics,
+  syncCarSpeedStats,
   toCarSnapshot,
   updateCheckpointsAndLaps3D,
   type CarPhysicsEntity,
@@ -47,7 +49,9 @@ import {
 import type { Player } from '../src/shared/types.ts';
 
 const SIM_HZ = 30;
+const SIM_SUBSTEPS = 3;
 const SIM_DT = 1 / SIM_HZ;
+const SUBSTEP_DT = SIM_DT / SIM_SUBSTEPS;
 const SIM_INTERVAL_MS = Math.round(1000 / SIM_HZ);
 
 export interface Racing3dTimingOptions {
@@ -529,6 +533,9 @@ export class Racing3dMatchEngine {
     }, SIM_INTERVAL_MS);
   }
 
+  private tickStartX: number[] = [];
+  private tickStartZ: number[] = [];
+
   private stepSimulation(track: Racing3DTrackDefinition): void {
     this.tickCount += 1;
     this.raceElapsedMs += SIM_INTERVAL_MS;
@@ -537,11 +544,31 @@ export class Racing3dMatchEngine {
       this.addNotice(notice);
     };
 
-    for (const car of this.cars) {
-      stepSingleCarPhysics(car, track, SIM_DT, this.raceElapsedMs, pushNotice);
+    const carCount = this.cars.length;
+    for (let i = 0; i < carCount; i += 1) {
+      this.tickStartX[i] = this.cars[i].x;
+      this.tickStartZ[i] = this.cars[i].z;
     }
 
-    resolveCarToCarCollisions3D(this.cars, pushNotice);
+    for (let sub = 0; sub < SIM_SUBSTEPS; sub += 1) {
+      const subElapsedMs = this.raceElapsedMs - SIM_INTERVAL_MS + (sub + 1) * (SIM_INTERVAL_MS / SIM_SUBSTEPS);
+      for (let i = 0; i < carCount; i += 1) {
+        stepSingleCarPhysics(this.cars[i], track, SUBSTEP_DT, subElapsedMs, pushNotice);
+      }
+
+      if (carCount > 1) {
+        resolveCarToCarCollisions3D(this.cars, pushNotice);
+        for (let i = 0; i < carCount; i += 1) {
+          clampCarToTrackCorridor(this.cars[i], track, SUBSTEP_DT);
+          syncCarSpeedStats(this.cars[i]);
+        }
+      }
+    }
+
+    for (let i = 0; i < carCount; i += 1) {
+      this.cars[i].prevX = this.tickStartX[i];
+      this.cars[i].prevZ = this.tickStartZ[i];
+    }
 
     const prevFinishedCount = this.cars.filter((c) => c.finished).length;
     updateCheckpointsAndLaps3D(

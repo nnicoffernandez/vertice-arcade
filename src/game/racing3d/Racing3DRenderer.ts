@@ -31,12 +31,24 @@ interface CarRenderState {
   wheelSpin: number;
   suspOffset: number;
   driftSlipAngle: number;
+  hasRenderedPose: boolean;
+  hasFromPose: boolean;
+  fromX: number;
+  fromY: number;
+  fromZ: number;
+  fromYaw: number;
+  fromPitch: number;
+  fromRoll: number;
+  fromSteerAngle: number;
+  fromSuspOffset: number;
+  fromDriftSlipAngle: number;
   // Cámara 3ra persona propia
   camera: THREE.PerspectiveCamera;
   camPos: THREE.Vector3;
   camTarget: THREE.Vector3;
   camInit: boolean;
   camFov: number;
+  camSpeed: number;
   particleTimer: number;
 }
 
@@ -84,7 +96,6 @@ export class Racing3DRenderer {
   private readonly cars = new Map<string, CarRenderState>();
   private orderedPlayerIds: string[] = [];
 
-  private prevFrame: Racing3DFrameState | null = null;
   private currFrame: Racing3DFrameState | null = null;
   private currFrameAtMs = 0;
 
@@ -99,6 +110,8 @@ export class Racing3DRenderer {
   private readonly particles: ParticleSlot[] = [];
   private readonly particleMesh: THREE.InstancedMesh;
   private readonly particleDummy = new THREE.Object3D();
+  private readonly tmpCamPos = new THREE.Vector3();
+  private readonly tmpCamTarget = new THREE.Vector3();
   private particleCursor = 0;
 
   private width = 1280;
@@ -125,6 +138,7 @@ export class Racing3DRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
 
     // Detectar renderizador por software (headless / VM) para ajustar carga sin sacrificar fluidez
     let softwareGl = false;
@@ -248,11 +262,28 @@ export class Racing3DRenderer {
   }
 
   pushFrame(frame: Racing3DFrameState): void {
-    this.prevFrame = this.currFrame;
     this.currFrame = frame;
     this.currFrameAtMs = performance.now();
     this.phase = frame.phase;
     this.syncCarsWithSnapshots(frame.cars);
+    for (const snap of frame.cars) {
+      const rc = this.cars.get(snap.playerId);
+      if (!rc) continue;
+      if (rc.hasRenderedPose && Math.hypot(snap.x - rc.x, snap.z - rc.z) < 28) {
+        rc.fromX = rc.x;
+        rc.fromY = rc.y;
+        rc.fromZ = rc.z;
+        rc.fromYaw = rc.yaw;
+        rc.fromPitch = rc.pitch;
+        rc.fromRoll = rc.roll;
+        rc.fromSteerAngle = rc.steerAngle;
+        rc.fromSuspOffset = rc.suspOffset;
+        rc.fromDriftSlipAngle = rc.driftSlipAngle;
+        rc.hasFromPose = true;
+      } else {
+        rc.hasFromPose = false;
+      }
+    }
   }
 
   getAverageFps(): number {
@@ -360,11 +391,23 @@ export class Racing3DRenderer {
           wheelSpin: snap.wheelSpin,
           suspOffset: snap.suspOffset,
           driftSlipAngle: snap.driftSlipAngle,
+          hasRenderedPose: false,
+          hasFromPose: false,
+          fromX: snap.x,
+          fromY: snap.y,
+          fromZ: snap.z,
+          fromYaw: snap.yaw,
+          fromPitch: snap.pitch,
+          fromRoll: snap.roll,
+          fromSteerAngle: snap.steerAngle,
+          fromSuspOffset: snap.suspOffset,
+          fromDriftSlipAngle: snap.driftSlipAngle,
           camera,
           camPos: existing?.camPos ?? new THREE.Vector3(snap.x, snap.y + 4, snap.z - 8),
           camTarget: existing?.camTarget ?? new THREE.Vector3(snap.x, snap.y + 1.2, snap.z),
           camInit: false,
           camFov: 64,
+          camSpeed: snap.speed,
           particleTimer: 0,
         };
         this.cars.set(snap.playerId, state);
@@ -423,31 +466,27 @@ export class Racing3DRenderer {
     }
 
     if (this.currFrame) {
-      const alpha = Math.min(1.25, Math.max(0, (nowMs - this.currFrameAtMs) / 33.333));
-      const prevMap = new Map<string, Racing3DCarSnapshot>();
-      if (this.prevFrame) {
-        for (const c of this.prevFrame.cars) {
-          prevMap.set(c.playerId, c);
-        }
-      }
+      const elapsedMs = Math.max(0, nowMs - this.currFrameAtMs);
+      const t = Math.min(1, elapsedMs / 33.333);
 
       for (const snap of this.currFrame.cars) {
         const renderCar = this.cars.get(snap.playerId);
         if (!renderCar) continue;
-        const prev = prevMap.get(snap.playerId);
 
-        if (prev && Math.hypot(snap.x - prev.x, snap.z - prev.z) < 28) {
-          const t = Math.min(1, alpha);
-          const extra = Math.max(0, alpha - 1) * 0.033;
-          renderCar.x = lerp(prev.x, snap.x, t) + snap.vx * extra;
-          renderCar.y = lerp(prev.y, snap.y, t) + snap.vy * extra * 0.35;
-          renderCar.z = lerp(prev.z, snap.z, t) + snap.vz * extra;
-          renderCar.yaw = lerpAngle(prev.yaw, snap.yaw, t);
-          renderCar.pitch = lerpAngle(prev.pitch, snap.pitch, t);
-          renderCar.roll = lerpAngle(prev.roll, snap.roll, t);
-          renderCar.steerAngle = lerp(prev.steerAngle, snap.steerAngle, t);
-          renderCar.suspOffset = lerp(prev.suspOffset, snap.suspOffset, t);
-          renderCar.driftSlipAngle = lerp(prev.driftSlipAngle, snap.driftSlipAngle, t);
+        if (renderCar.hasFromPose) {
+          const canExtrapolate = elapsedMs > 33.333 && snap.bumpMs <= 0 && snap.speed >= 2;
+          const extra = canExtrapolate
+            ? Math.min(0.014, ((elapsedMs - 33.333) / 1000) * 0.5)
+            : 0;
+          renderCar.x = lerp(renderCar.fromX, snap.x, t) + snap.vx * extra;
+          renderCar.y = lerp(renderCar.fromY, snap.y, t) + snap.vy * extra * 0.35;
+          renderCar.z = lerp(renderCar.fromZ, snap.z, t) + snap.vz * extra;
+          renderCar.yaw = lerpAngle(renderCar.fromYaw, snap.yaw, t);
+          renderCar.pitch = lerpAngle(renderCar.fromPitch, snap.pitch, t);
+          renderCar.roll = lerpAngle(renderCar.fromRoll, snap.roll, t);
+          renderCar.steerAngle = lerp(renderCar.fromSteerAngle, snap.steerAngle, t);
+          renderCar.suspOffset = lerp(renderCar.fromSuspOffset, snap.suspOffset, t);
+          renderCar.driftSlipAngle = lerp(renderCar.fromDriftSlipAngle, snap.driftSlipAngle, t);
         } else {
           renderCar.x = snap.x;
           renderCar.y = snap.y;
@@ -459,6 +498,7 @@ export class Racing3DRenderer {
           renderCar.suspOffset = snap.suspOffset;
           renderCar.driftSlipAngle = snap.driftSlipAngle;
         }
+        renderCar.hasRenderedPose = true;
         renderCar.wheelSpin = snap.wheelSpin;
 
         const h = renderCar.handles;
@@ -559,21 +599,22 @@ export class Racing3DRenderer {
     if (isPodium) {
       const orbitAngle = renderCar.yaw + Math.PI * 0.8 + performance.now() * 0.00035;
       const dist = 7.6;
-      const desiredPos = new THREE.Vector3(
+      this.tmpCamPos.set(
         renderCar.x + Math.sin(orbitAngle) * dist,
         renderCar.y + 2.4,
         renderCar.z + Math.cos(orbitAngle) * dist,
       );
-      const desiredTarget = new THREE.Vector3(renderCar.x, renderCar.y + 0.9, renderCar.z);
-      renderCar.camPos.lerp(desiredPos, Math.min(1, dt * 6));
-      renderCar.camTarget.lerp(desiredTarget, Math.min(1, dt * 8));
+      this.tmpCamTarget.set(renderCar.x, renderCar.y + 0.9, renderCar.z);
+      renderCar.camPos.lerp(this.tmpCamPos, Math.min(1, dt * 6));
+      renderCar.camTarget.lerp(this.tmpCamTarget, Math.min(1, dt * 8));
       renderCar.camera.position.copy(renderCar.camPos);
       renderCar.camera.lookAt(renderCar.camTarget);
       return;
     }
 
     const boostOn = snap.turboActive || snap.boostMs > 0;
-    const speedRatio = Math.min(1.2, snap.speed / 65);
+    renderCar.camSpeed = lerp(renderCar.camSpeed, snap.speed, Math.min(1, dt * 8.5));
+    const speedRatio = Math.min(1.2, renderCar.camSpeed / 65);
     const camDistance = 7.4 + speedRatio * 1.15 + (boostOn ? 0.65 : 0);
     const camHeight = 3.05 + speedRatio * 0.35;
 
@@ -593,11 +634,10 @@ export class Racing3DRenderer {
     } else {
       const posBlend = 1 - Math.exp(-11.5 * dt);
       const targetBlend = 1 - Math.exp(-15.0 * dt);
-      renderCar.camPos.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), posBlend);
-      renderCar.camTarget.lerp(
-        new THREE.Vector3(desiredTargetX, desiredTargetY, desiredTargetZ),
-        targetBlend,
-      );
+      this.tmpCamPos.set(desiredX, desiredY, desiredZ);
+      this.tmpCamTarget.set(desiredTargetX, desiredTargetY, desiredTargetZ);
+      renderCar.camPos.lerp(this.tmpCamPos, posBlend);
+      renderCar.camTarget.lerp(this.tmpCamTarget, targetBlend);
     }
 
     // FOV dinámico sensible a velocidad y turbo
@@ -674,6 +714,10 @@ export class Racing3DRenderer {
   private renderScene(nowMs: number): void {
     const w = this.width;
     const h = this.height;
+
+    if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     if (this.phase === 'TRACK_INTRO' || this.orderedPlayerIds.length === 0) {
       // Toma panorámica aérea recorriendo el arco de salida y la grilla

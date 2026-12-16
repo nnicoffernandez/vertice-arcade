@@ -36,7 +36,7 @@ export interface Racing3DVehicleDimensions {
 }
 
 export interface Racing3DVehiclePhysics {
-  maxSpeed: number; // m/s (~58-68)
+  maxSpeed: number; // m/s (~52.5-56.5 => ~189-203 km/h normal)
   accel: number; // m/s^2
   brakeForce: number; // m/s^2
   reverseMax: number; // m/s
@@ -97,8 +97,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 2,
     },
     physics: {
-      maxSpeed: 64.5,
-      accel: 25.5,
+      maxSpeed: 54.5,
+      accel: 23.5,
       brakeForce: 46,
       reverseMax: 18,
       turnRate: 2.38,
@@ -106,7 +106,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.36,
       driftTurnBonus: 1.28,
       driftChargeRate: 1.08,
-      turboPower: 1.32,
+      turboPower: 1.21,
       turboDrainRate: 28,
       turboRechargeRate: 7.5,
       mass: 1420,
@@ -146,8 +146,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 4,
     },
     physics: {
-      maxSpeed: 63.5,
-      accel: 24.0,
+      maxSpeed: 53.8,
+      accel: 22.2,
       brakeForce: 48,
       reverseMax: 18,
       turnRate: 2.22,
@@ -155,7 +155,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.4,
       driftTurnBonus: 1.22,
       driftChargeRate: 1.0,
-      turboPower: 1.31,
+      turboPower: 1.2,
       turboDrainRate: 26,
       turboRechargeRate: 8.0,
       mass: 1680,
@@ -195,8 +195,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 4,
     },
     physics: {
-      maxSpeed: 68.0,
-      accel: 26.2,
+      maxSpeed: 56.1,
+      accel: 24.2,
       brakeForce: 47,
       reverseMax: 17.5,
       turnRate: 2.34,
@@ -204,7 +204,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.37,
       driftTurnBonus: 1.25,
       driftChargeRate: 1.04,
-      turboPower: 1.35,
+      turboPower: 1.22,
       turboDrainRate: 30,
       turboRechargeRate: 7.0,
       mass: 1360,
@@ -244,8 +244,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 4,
     },
     physics: {
-      maxSpeed: 65.5,
-      accel: 27.6,
+      maxSpeed: 55.0,
+      accel: 25.4,
       brakeForce: 44,
       reverseMax: 19,
       turnRate: 2.16,
@@ -253,7 +253,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.3,
       driftTurnBonus: 1.36,
       driftChargeRate: 1.18,
-      turboPower: 1.36,
+      turboPower: 1.22,
       turboDrainRate: 27,
       turboRechargeRate: 7.8,
       mass: 1720,
@@ -293,8 +293,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 2,
     },
     physics: {
-      maxSpeed: 63.0,
-      accel: 26.8,
+      maxSpeed: 53.2,
+      accel: 24.8,
       brakeForce: 49,
       reverseMax: 18,
       turnRate: 2.54,
@@ -302,7 +302,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.29,
       driftTurnBonus: 1.42,
       driftChargeRate: 1.28,
-      turboPower: 1.34,
+      turboPower: 1.21,
       turboDrainRate: 25,
       turboRechargeRate: 9.2,
       mass: 1290,
@@ -342,8 +342,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 2,
     },
     physics: {
-      maxSpeed: 62.2,
-      accel: 28.4,
+      maxSpeed: 52.5,
+      accel: 26.2,
       brakeForce: 51,
       reverseMax: 19,
       turnRate: 2.6,
@@ -351,7 +351,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.34,
       driftTurnBonus: 1.32,
       driftChargeRate: 1.15,
-      turboPower: 1.33,
+      turboPower: 1.2,
       turboDrainRate: 26,
       turboRechargeRate: 9.5,
       mass: 1320,
@@ -391,8 +391,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 4,
     },
     physics: {
-      maxSpeed: 69.2,
-      accel: 27.4,
+      maxSpeed: 56.5,
+      accel: 25.2,
       brakeForce: 48,
       reverseMax: 17.5,
       turnRate: 2.36,
@@ -400,7 +400,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.38,
       driftTurnBonus: 1.24,
       driftChargeRate: 1.06,
-      turboPower: 1.38,
+      turboPower: 1.225,
       turboDrainRate: 29,
       turboRechargeRate: 8.2,
       mass: 1340,
@@ -440,8 +440,8 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       exhaustCount: 2,
     },
     physics: {
-      maxSpeed: 66.4,
-      accel: 25.8,
+      maxSpeed: 55.5,
+      accel: 23.8,
       brakeForce: 52,
       reverseMax: 17,
       turnRate: 2.48,
@@ -449,7 +449,7 @@ export const RACING3D_VEHICLES: readonly Racing3DVehicleDefinition[] = [
       driftSlip: 0.39,
       driftTurnBonus: 1.27,
       driftChargeRate: 1.1,
-      turboPower: 1.33,
+      turboPower: 1.215,
       turboDrainRate: 26,
       turboRechargeRate: 8.5,
       mass: 1460,

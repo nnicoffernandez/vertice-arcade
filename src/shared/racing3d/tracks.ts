@@ -494,55 +494,65 @@ export function findClosestTrackSample3D(
 ): { sample: TrackSample3D; lateralOffset: number; distFromCenter: number; heightDelta: number } {
   const samples = track.samples;
   const n = samples.length;
-  let bestIdx = 0;
+
+  const evalSegment = (segIdx: number) => {
+    const a = samples[segIdx];
+    const b = samples[(segIdx + 1) % n];
+    const sx = b.x - a.x;
+    const sy = b.y - a.y;
+    const sz = b.z - a.z;
+    const lenSq = sx * sx + sy * sy + sz * sz;
+    const t =
+      lenSq > 1e-6
+        ? clamp(((x - a.x) * sx + (y - a.y) * sy + (z - a.z) * sz) / lenSq, 0, 1)
+        : 0;
+    const dx = x - (a.x + sx * t);
+    const dy = y - (a.y + sy * t);
+    const dz = z - (a.z + sz * t);
+    return { t, distSq: dx * dx + dz * dz + dy * dy * 4.5 };
+  };
+
+  let bestSeg = 0;
+  let bestT = 0;
   let bestScore = Infinity;
+  let bestRawDistSq = Infinity;
 
   if (typeof hintProgress === 'number' && Number.isFinite(hintProgress)) {
-    const centerIdx = Math.floor((((hintProgress % 1) + 1) % 1) * n);
+    const normHint = ((hintProgress % 1) + 1) % 1;
+    const hintFloat = normHint * n;
+    const centerIdx = Math.floor(hintFloat) % n;
     const windowRadius = Math.floor(n * 0.14);
     for (let offset = -windowRadius; offset <= windowRadius; offset += 1) {
-      const idx = (centerIdx + offset + n) % n;
-      const s = samples[idx];
-      const dx = x - s.x;
-      const dy = y - s.y;
-      const dz = z - s.z;
-      const score = dx * dx + dz * dz + dy * dy * 4.5;
+      const segIdx = (centerIdx + offset + n) % n;
+      const { t, distSq } = evalSegment(segIdx);
+      let deltaSeg = segIdx + t - hintFloat;
+      if (deltaSeg > n * 0.5) deltaSeg -= n;
+      if (deltaSeg < -n * 0.5) deltaSeg += n;
+      // Sesgo de continuidad en horquillas cerradas donde múltiples muestras equidistan del vértice interior
+      const score = distSq + deltaSeg * deltaSeg * 0.75;
       if (score < bestScore) {
         bestScore = score;
-        bestIdx = idx;
+        bestRawDistSq = distSq;
+        bestSeg = segIdx;
+        bestT = t;
       }
     }
   }
 
   // Fallback global si el vehículo está lejos del rango estimado
-  if (bestScore > 46 * 46 || typeof hintProgress !== 'number') {
-    bestScore = Infinity;
+  if (bestRawDistSq > 46 * 46 || typeof hintProgress !== 'number' || !Number.isFinite(hintProgress)) {
+    bestRawDistSq = Infinity;
     for (let i = 0; i < n; i += 1) {
-      const s = samples[i];
-      const dx = x - s.x;
-      const dy = y - s.y;
-      const dz = z - s.z;
-      const score = dx * dx + dz * dz + dy * dy * 5.0;
-      if (score < bestScore) {
-        bestScore = score;
-        bestIdx = i;
+      const { t, distSq } = evalSegment(i);
+      if (distSq < bestRawDistSq) {
+        bestRawDistSq = distSq;
+        bestSeg = i;
+        bestT = t;
       }
     }
   }
 
-  // Refinamiento sub-muestra entre i-1, i, i+1
-  const prevIdx = (bestIdx - 1 + n) % n;
-  const nextIdx = (bestIdx + 1) % n;
-  const sPrev = samples[prevIdx];
-  const sCurr = samples[bestIdx];
-  const sNext = samples[nextIdx];
-
-  const vx = sNext.x - sPrev.x;
-  const vy = sNext.y - sPrev.y;
-  const vz = sNext.z - sPrev.z;
-  const lenSq = Math.max(0.001, vx * vx + vy * vy + vz * vz);
-  const dot = ((x - sCurr.x) * vx + (y - sCurr.y) * vy + (z - sCurr.z) * vz) / lenSq;
-  const refinedProgress = (((bestIdx + Math.max(-0.5, Math.min(0.5, dot))) / n) + 1) % 1;
+  const refinedProgress = (((bestSeg + bestT) / n) % 1 + 1) % 1;
   const refined = sample3DInterpolatedAtProgress(samples, refinedProgress);
 
   const rx = x - refined.x;
