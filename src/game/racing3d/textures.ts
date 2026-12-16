@@ -27,22 +27,16 @@ export function getRoadSurfaceTexture(
   ctx.fillStyle = asphaltHex;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Grano sutil de asfalto/tierra agrupado en 6 cubetas para evitar 3800 cambios de estilo
-  const grainBuckets: string[] = [
-    'rgba(0,0,0,0.075)',
-    'rgba(0,0,0,0.05)',
-    'rgba(0,0,0,0.025)',
-    'rgba(255,255,255,0.018)',
-    'rgba(255,255,255,0.036)',
-    'rgba(255,255,255,0.054)',
-  ];
-  for (let b = 0; b < 6; b += 1) {
-    ctx.fillStyle = grainBuckets[b];
-    for (let i = b; i < 3800; i += 7) {
-      const x = (i * 97) % 512;
-      const y = (i * 233) % 512;
-      ctx.fillRect(x, y, 2, 2);
-    }
+  // Grano sutil de asfalto/tierra para sensación real de velocidad
+  for (let i = 0; i < 3800; i += 1) {
+    const x = (i * 97) % 512;
+    const y = (i * 233) % 512;
+    const bright = (i % 7) - 3;
+    ctx.fillStyle =
+      bright > 0
+        ? `rgba(255,255,255,${0.018 * bright})`
+        : `rgba(0,0,0,${0.025 * Math.abs(bright)})`;
+    ctx.fillRect(x, y, 2, 2);
   }
 
   // Líneas de borde laterales
@@ -348,28 +342,5 @@ export function getCascadeStreamTexture(isLava: boolean): THREE.CanvasTexture {
   tex.repeat.set(1, 2);
   textureCache.set(key, tex);
   return tex;
-}
-
-export function prewarmSharedRacingTextures(params: {
-  surface: Racing3DSurfaceType;
-  asphaltHex: string;
-  asphaltStripeHex: string;
-  curbPrimaryHex: string;
-  curbSecondaryHex: string;
-  groundHex: string;
-  groundAccentHex: string;
-  skyTopHex: string;
-  skyHorizonHex: string;
-  isNight: boolean;
-  accentHex: string;
-}): void {
-  if (typeof document === 'undefined') return;
-  getRoadSurfaceTexture(params.surface, params.asphaltHex, params.asphaltStripeHex);
-  getCurbTexture(params.curbPrimaryHex, params.curbSecondaryHex);
-  getGroundTexture(params.groundHex, params.groundAccentHex);
-  getSkyDomeTexture(params.skyTopHex, params.skyHorizonHex, params.isNight);
-  getBoostPadTexture(params.accentHex);
-  getCheckeredBannerTexture();
-  getRampTexture();
 }
 

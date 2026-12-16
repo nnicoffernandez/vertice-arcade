@@ -11,7 +11,6 @@ class Racing3dAudioEngine {
   private engineGain: GainNode | null = null;
 
   private driftNoiseSrc: AudioBufferSourceNode | null = null;
-  private driftNoiseBuffer: AudioBuffer | null = null;
   private driftFilter: BiquadFilterNode | null = null;
   private driftGain: GainNode | null = null;
 
@@ -24,19 +23,6 @@ class Racing3dAudioEngine {
   private musicVolume = 0.36;
   private unlocked = false;
   private raceRunning = false;
-
-  private getOrCreateDriftBuffer(): AudioBuffer | null {
-    if (!this.ctx) return null;
-    if (this.driftNoiseBuffer) return this.driftNoiseBuffer;
-    const len = this.ctx.sampleRate * 2;
-    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < len; i += 1) {
-      data[i] = Math.random() * 2 - 1;
-    }
-    this.driftNoiseBuffer = buffer;
-    return buffer;
-  }
 
   unlock(): boolean {
     if (typeof window === 'undefined') return false;
@@ -60,7 +46,6 @@ class Racing3dAudioEngine {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
-      this.getOrCreateDriftBuffer();
       this.unlocked = true;
       return true;
     } catch {
@@ -143,12 +128,17 @@ class Racing3dAudioEngine {
     this.engineOsc1.start();
     this.engineOsc2.start();
 
-    // Ruido de derrape / asfalto (buffer pre-generado en cache)
-    const buffer = this.getOrCreateDriftBuffer();
-    if (buffer) {
-      this.driftNoiseSrc = this.ctx.createBufferSource();
-      this.driftNoiseSrc.buffer = buffer;
-      this.driftNoiseSrc.loop = true;
+    // Ruido de derrape / asfalto
+    const len = this.ctx.sampleRate * 2;
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i += 1) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    this.driftNoiseSrc = this.ctx.createBufferSource();
+    this.driftNoiseSrc.buffer = buffer;
+    this.driftNoiseSrc.loop = true;
 
     this.driftFilter = this.ctx.createBiquadFilter();
     this.driftFilter.type = 'bandpass';
@@ -160,9 +150,8 @@ class Racing3dAudioEngine {
 
     this.driftNoiseSrc.connect(this.driftFilter);
     this.driftFilter.connect(this.driftGain);
-      this.driftGain.connect(this.sfxGain);
-      this.driftNoiseSrc.start();
-    }
+    this.driftGain.connect(this.sfxGain);
+    this.driftNoiseSrc.start();
 
     // Base rítmica electrónica sutil para carreras
     const bassNotes = [55, 55, 65.4, 73.4, 55, 55, 82.4, 73.4];

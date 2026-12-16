@@ -193,9 +193,7 @@ export function MultiplayerShowroom3D({
 
     let raf = 0;
     let prevMs = performance.now();
-    let lastTagSyncMs = 0;
     let rotTime = 0;
-    const tempVec = new THREE.Vector3();
 
     const animate = (now: number) => {
       const dt = Math.min(0.05, (now - prevMs) / 1000);
@@ -210,15 +208,14 @@ export function MultiplayerShowroom3D({
 
       renderer.render(scene, camera);
 
-      // Proyectar etiquetas 2D a ~15 fps (no en cada frame de 60 Hz) para evitar re-renders React
-      if (container && now - lastTagSyncMs >= 66) {
-        lastTagSyncMs = now;
+      // Proyectar etiquetas 2D sobre los autos a 30fps
+      if (container) {
         const rect = container.getBoundingClientRect();
         const tags: ProjectedTag[] = [];
-        const setupsById = new Map(setupsRef.current.map((s) => [s.playerId, s]));
+        const tempVec = new THREE.Vector3();
 
         for (const [playerId, carData] of carsMapRef.current) {
-          const setup = setupsById.get(playerId);
+          const setup = setupsRef.current.find((s) => s.playerId === playerId);
           if (!setup) continue;
 
           tempVec.set(carData.baseSlot.x, carData.baseSlot.y + 1.85, carData.baseSlot.z);

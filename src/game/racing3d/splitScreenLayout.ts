@@ -17,21 +17,16 @@ export interface SplitScreenGridSpec {
   slots: SplitScreenViewportSlot[];
 }
 
-const gridCache = new Map<number, SplitScreenGridSpec>();
-
 /**
- * Calcula la distribución exacta de 1 a 8 cámaras en pantalla dividida real (resultado cacheado).
+ * Calcula la distribución exacta de 1 a 8 cámaras en pantalla dividida real.
  * En configuraciones impares (3, 5, 7) el último casillero queda reservado
  * para el minimapa en vivo y la tabla de posiciones sin deformar ninguna cámara.
  */
 export function computeSplitScreenGrid(playerCount: number): SplitScreenGridSpec {
   const count = Math.max(1, Math.min(8, Math.floor(playerCount)));
-  const cached = gridCache.get(count);
-  if (cached) return cached;
 
-  let spec: SplitScreenGridSpec;
   if (count === 1) {
-    spec = {
+    return {
       cols: 1,
       rows: 1,
       slots: [
@@ -47,9 +42,11 @@ export function computeSplitScreenGrid(playerCount: number): SplitScreenGridSpec
         },
       ],
     };
-  } else if (count === 2) {
+  }
+
+  if (count === 2) {
     // 2 columnas lado a lado en pantallas anchas 16:9 / 16:10 (excelente visibilidad de curvas)
-    spec = {
+    return {
       cols: 2,
       rows: 1,
       slots: [0, 1].map((idx) => ({
@@ -63,31 +60,29 @@ export function computeSplitScreenGrid(playerCount: number): SplitScreenGridSpec
         rows: 1,
       })),
     };
-  } else {
-    const cols = count <= 4 ? 2 : count <= 6 ? 3 : 4;
-    const rows = 2;
-    const totalSlots = cols * rows;
-    const w = 1 / cols;
-    const h = 1 / rows;
-
-    const slots: SplitScreenViewportSlot[] = [];
-    for (let i = 0; i < totalSlots; i += 1) {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
-      slots.push({
-        slotIndex: i,
-        playerIndex: i < count ? i : null,
-        leftNorm: col * w,
-        topNorm: row * h,
-        widthNorm: w,
-        heightNorm: h,
-        cols,
-        rows,
-      });
-    }
-    spec = { cols, rows, slots };
   }
 
-  gridCache.set(count, spec);
-  return spec;
+  const cols = count <= 4 ? 2 : count <= 6 ? 3 : 4;
+  const rows = 2;
+  const totalSlots = cols * rows;
+  const w = 1 / cols;
+  const h = 1 / rows;
+
+  const slots: SplitScreenViewportSlot[] = [];
+  for (let i = 0; i < totalSlots; i += 1) {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    slots.push({
+      slotIndex: i,
+      playerIndex: i < count ? i : null,
+      leftNorm: col * w,
+      topNorm: row * h,
+      widthNorm: w,
+      heightNorm: h,
+      cols,
+      rows,
+    });
+  }
+
+  return { cols, rows, slots };
 }
