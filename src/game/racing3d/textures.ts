@@ -307,3 +307,40 @@ export function getNumberDecalTexture(numText: string): THREE.CanvasTexture {
   textureCache.set(key, tex);
   return tex;
 }
+
+export function getCascadeStreamTexture(isLava: boolean): THREE.CanvasTexture {
+  const key = `cascade-stream-${isLava ? 'lava' : 'water'}`;
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const [canvas, ctx] = makeCanvas(128, 256);
+  ctx.fillStyle = isLava ? '#C2410C' : '#0284C7';
+  ctx.fillRect(0, 0, 128, 256);
+
+  for (let i = 0; i < 42; i += 1) {
+    const x = (i * 29) % 120;
+    const y = (i * 53) % 240;
+    const w = 4 + (i % 6);
+    const h = 36 + (i % 4) * 24;
+    ctx.fillStyle = isLava
+      ? i % 3 === 0
+        ? 'rgba(254, 240, 138, 0.85)'
+        : 'rgba(249, 115, 22, 0.72)'
+      : i % 3 === 0
+        ? 'rgba(248, 250, 252, 0.85)'
+        : 'rgba(125, 211, 252, 0.65)';
+    ctx.fillRect(x, y, w, h);
+    if (y + h > 256) {
+      ctx.fillRect(x, y - 256, w, h);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 2);
+  textureCache.set(key, tex);
+  return tex;
+}
+

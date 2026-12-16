@@ -84,31 +84,48 @@ export interface TrackRamp3D {
   roll: number;
 }
 
+export type TrackPropKind =
+  | 'palm'
+  | 'villa'
+  | 'rock'
+  | 'tower'
+  | 'billboard'
+  | 'pine'
+  | 'chalet'
+  | 'cactus'
+  | 'mesa'
+  | 'basalt'
+  | 'lava_vent'
+  | 'lamp'
+  | 'lighthouse'
+  | 'yacht'
+  | 'umbrella'
+  | 'rock_arch'
+  | 'neon_sign'
+  | 'cypress'
+  | 'grandstand'
+  | 'waterfall_cliff'
+  | 'dead_tree';
+
 export interface TrackPropSeed {
-  kind:
-    | 'palm'
-    | 'villa'
-    | 'rock'
-    | 'tower'
-    | 'billboard'
-    | 'pine'
-    | 'chalet'
-    | 'cactus'
-    | 'mesa'
-    | 'basalt'
-    | 'lava_vent'
-    | 'lamp'
-    | 'lighthouse'
-    | 'yacht'
-    | 'umbrella'
-    | 'rock_arch'
-    | 'neon_sign';
+  kind: TrackPropKind;
   x: number;
   y: number;
   z: number;
   scale: number;
   yaw: number;
   colorHex?: string;
+}
+
+export interface TrackTerrainGrid3D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  cols: number;
+  rows: number;
+  heights: Float32Array;
+  baseGroundY: number;
 }
 
 export interface TrackPalette3D {
@@ -148,6 +165,7 @@ export interface Racing3DTrackDefinition {
   boostPads: TrackBoostPad3D[];
   ramps: TrackRamp3D[];
   props: TrackPropSeed[];
+  terrainGrid: TrackTerrainGrid3D | null;
   boundsMinX: number;
   boundsMaxX: number;
   boundsMinZ: number;
@@ -170,6 +188,15 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / Math.max(0.0001, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 function normalize3(x: number, y: number, z: number): [number, number, number] {
   const len = Math.hypot(x, y, z);
   if (len < 1e-6) return [0, 1, 0];
@@ -185,6 +212,52 @@ function cross3(
   bz: number,
 ): [number, number, number] {
   return [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
+}
+
+// Ruido procedural determinístico 2D para relieve natural
+function hash2D(ix: number, iz: number, seed: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function valueNoise2D(x: number, z: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fz * fz * (3 - 2 * fz);
+  const a = hash2D(ix, iz, seed);
+  const b = hash2D(ix + 1, iz, seed);
+  const c = hash2D(ix, iz + 1, seed);
+  const d = hash2D(ix + 1, iz + 1, seed);
+  return lerp(lerp(a, b, u), lerp(c, d, u), v);
+}
+
+function fbm2D(x: number, z: number, seed: number): number {
+  return (
+    valueNoise2D(x * 0.014, z * 0.014, seed) * 0.56 +
+    valueNoise2D(x * 0.032, z * 0.032, seed + 97) * 0.3 +
+    valueNoise2D(x * 0.075, z * 0.075, seed + 211) * 0.14
+  );
+}
+
+function distToSegment2D(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const lenSq = vx * vx + vz * vz;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, pz - az);
+  const t = clamp(((px - ax) * vx + (pz - az) * vz) / lenSq, 0, 1);
+  return Math.hypot(px - (ax + vx * t), pz - (az + vz * t));
 }
 
 interface DenseNode {
@@ -486,6 +559,210 @@ export function findClosestTrackSample3D(
   };
 }
 
+/**
+ * Consulta la altura exacta del terreno bajo (x, z) usando interpolación bilineal sobre el heightfield.
+ */
+export function sampleTerrainGridHeight(
+  grid: TrackTerrainGrid3D | null,
+  x: number,
+  z: number,
+): number {
+  if (!grid) return -0.6;
+  const u = clamp((x - grid.minX) / Math.max(1, grid.maxX - grid.minX), 0, 1) * (grid.cols - 1);
+  const v = clamp((z - grid.minZ) / Math.max(1, grid.maxZ - grid.minZ), 0, 1) * (grid.rows - 1);
+  const c0 = Math.min(grid.cols - 2, Math.floor(u));
+  const r0 = Math.min(grid.rows - 2, Math.floor(v));
+  const fx = u - c0;
+  const fz = v - r0;
+
+  const h00 = grid.heights[r0 * grid.cols + c0];
+  const h10 = grid.heights[r0 * grid.cols + (c0 + 1)];
+  const h01 = grid.heights[(r0 + 1) * grid.cols + c0];
+  const h11 = grid.heights[(r0 + 1) * grid.cols + (c0 + 1)];
+  return lerp(lerp(h00, h10, fx), lerp(h01, h11, fx), fz);
+}
+
+function buildTerrainGridForTrack(
+  id: Racing3DTrackId,
+  samples: readonly TrackSample3D[],
+  palette: TrackPalette3D,
+): TrackTerrainGrid3D {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const s of samples) {
+    minX = Math.min(minX, s.x);
+    maxX = Math.max(maxX, s.x);
+    minZ = Math.min(minZ, s.z);
+    maxZ = Math.max(maxZ, s.z);
+  }
+  const margin = 190;
+  minX -= margin;
+  maxX += margin;
+  minZ -= margin;
+  maxZ += margin;
+
+  const cols = 136;
+  const rows = 136;
+  const heights = new Float32Array(cols * rows);
+  const baseGroundY = palette.waterOrLavaHex ? palette.waterLevelY - 1.4 : -0.6;
+  const seed =
+    id === 'costa-del-sol'
+      ? 1047
+      : id === 'montana-extrema'
+        ? 3398
+        : id === 'desierto-rojo'
+          ? 5119
+          : 8823;
+
+  // Muestreo espaciado para búsqueda veloz con refinamiento local +/- 3 muestras
+  const stride = 4;
+  const n = samples.length;
+
+  for (let r = 0; r < rows; r += 1) {
+    const wz = lerp(minZ, maxZ, r / (rows - 1));
+    for (let c = 0; c < cols; c += 1) {
+      const wx = lerp(minX, maxX, c / (cols - 1));
+
+      let bestAnyIdx = 0;
+      let bestAnyD2 = Infinity;
+      let bestNonBridgeIdx = -1;
+      let bestNonBridgeD2 = Infinity;
+      let bestBridgeIdx = -1;
+      let bestBridgeD2 = Infinity;
+
+      for (let i = 0; i < n; i += stride) {
+        const s = samples[i];
+        const dx = wx - s.x;
+        const dz = wz - s.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestAnyD2) {
+          bestAnyD2 = d2;
+          bestAnyIdx = i;
+        }
+        if (s.isBridge) {
+          if (d2 < bestBridgeD2) {
+            bestBridgeD2 = d2;
+            bestBridgeIdx = i;
+          }
+        } else if (d2 < bestNonBridgeD2) {
+          bestNonBridgeD2 = d2;
+          bestNonBridgeIdx = i;
+        }
+      }
+
+      // Refinar alrededor de mejores candidatos
+      const refine = (centerIdx: number, filterBridge: 'any' | 'bridge' | 'nonbridge') => {
+        let bIdx = centerIdx;
+        let bD2 = Infinity;
+        for (let off = -stride; off <= stride; off += 1) {
+          const idx = (centerIdx + off + n) % n;
+          const s = samples[idx];
+          if (filterBridge === 'bridge' && !s.isBridge) continue;
+          if (filterBridge === 'nonbridge' && s.isBridge) continue;
+          const dx = wx - s.x;
+          const dz = wz - s.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bD2) {
+            bD2 = d2;
+            bIdx = idx;
+          }
+        }
+        return { idx: bIdx, d: Math.sqrt(bD2) };
+      };
+
+      const anyHit = refine(bestAnyIdx, 'any');
+      const nbHit = bestNonBridgeIdx >= 0 ? refine(bestNonBridgeIdx, 'nonbridge') : null;
+      const brHit = bestBridgeIdx >= 0 ? refine(bestBridgeIdx, 'bridge') : null;
+
+      // Elevación natural del bioma
+      const fbm = fbm2D(wx, wz, seed);
+      const ridgeNoise = Math.abs(valueNoise2D(wx * 0.015, wz * 0.015, seed + 503) - 0.5) * 2;
+      let natY = baseGroundY;
+
+      if (id === 'costa-del-sol') {
+        // Bahía turquesa al norte bajo viaducto y mar exterior al este/norte lejano
+        const bayDist = distToSegment2D(wx, wz, -65, -285, 50, -175);
+        const eastSea = smoothstep(305, 385, wx);
+        const northSea = 1 - smoothstep(-325, -245, wz);
+        const bayMask = Math.max(1 - smoothstep(38, 92, bayDist), eastSea, northSea);
+        const hills = (fbm * 18 + ridgeNoise * 16) * smoothstep(25, 95, anyHit.d);
+        const eastCliffs = smoothstep(140, 260, wx) * smoothstep(-240, -10, wz) * 16;
+        // Promontorio elevado para el faro en (288, -215)
+        const headlandDist = Math.hypot(wx - 282, wz + 205);
+        const headlandBump = (1 - smoothstep(18, 52, headlandDist)) * 12;
+        natY = lerp(0.5 + fbm * 4.5 + hills + eastCliffs + headlandBump, palette.waterLevelY - 3.4, bayMask * (1 - smoothstep(18, 55, headlandDist) * 0 + 0));
+        if (headlandDist < 48) {
+          const hBlend = 1 - smoothstep(16, 48, headlandDist);
+          natY = lerp(natY, 9.5 + fbm * 2.5, hBlend);
+        }
+      } else if (id === 'montana-extrema') {
+        // Garganta glacial profunda bajo el puente alpino
+        const gorgeDist = distToSegment2D(wx, wz, -125, -265, -35, -55);
+        const gorgeMask = 1 - smoothstep(24, 68, gorgeDist);
+        const mountainWall = smoothstep(32, 130, anyHit.d) * (24 + ridgeNoise * 46);
+        const alpineBase = 1.5 + fbm * 14 + mountainWall;
+        natY = lerp(alpineBase, palette.waterLevelY - 2.6, gorgeMask);
+      } else if (id === 'desierto-rojo') {
+        // Cauce seco bajo el puente y mesetas escalonadas en el horizonte
+        const gorgeDist = distToSegment2D(wx, wz, -65, -270, -25, -80);
+        const gorgeMask = 1 - smoothstep(22, 62, gorgeDist);
+        const mesaStep = Math.floor((fbm * 3.2 + ridgeNoise * 1.4) * 3) / 3;
+        const offTrackCliffs = smoothstep(34, 125, anyHit.d) * (14 + mesaStep * 32);
+        const sandBase = 1.2 + fbm * 7.5 + offTrackCliffs;
+        natY = lerp(sandBase, -4.8, gorgeMask);
+      } else {
+        // Isla volcánica: laguna de lava bajo puente + mar de magma perimetral + crestas volcánicas
+        const calderaDist = distToSegment2D(wx, wz, -15, -245, -95, -90);
+        const calderaMask = 1 - smoothstep(32, 85, calderaDist);
+        const outerRim = smoothstep(330, 415, Math.hypot(wx, wz));
+        const volcanoPeaks = smoothstep(30, 115, anyHit.d) * (16 + ridgeNoise * 48);
+        const volcanicLand = 1.6 + fbm * 12 + volcanoPeaks;
+        natY = lerp(volcanicLand, palette.waterLevelY - 3.2, Math.max(calderaMask, outerRim));
+      }
+
+      let finalY = natY;
+      if (nbHit) {
+        const s = samples[nbHit.idx];
+        const edge = s.halfWidth + s.shoulderWidth;
+        const lat = (wx - s.x) * s.rx + (wz - s.z) * s.rz;
+        const clampedLat = clamp(lat, -edge, edge);
+        const roadUnderY = s.y + s.ry * clampedLat - 0.95;
+        const blendRoad = smoothstep(edge + 5.5, edge + 44.0, nbHit.d);
+        finalY = lerp(roadUnderY, natY, blendRoad);
+        if (nbHit.d <= edge + 3.5) {
+          finalY = Math.min(finalY, roadUnderY);
+        }
+      }
+
+      // Bajo puentes (cuando no hay camino inferior inmediato), mantener terreno bien despejado
+      if (brHit && (!nbHit || nbHit.d > samples[nbHit.idx].halfWidth + samples[nbHit.idx].shoulderWidth + 5)) {
+        const bs = samples[brHit.idx];
+        const bridgeEdge = bs.halfWidth + bs.shoulderWidth + 10;
+        if (brHit.d < bridgeEdge) {
+          const cap = bs.y - 6.0;
+          const bBlend = smoothstep(bs.halfWidth + bs.shoulderWidth, bridgeEdge, brHit.d);
+          finalY = Math.min(finalY, lerp(cap, finalY, bBlend));
+        }
+      }
+
+      heights[r * cols + c] = finalY;
+    }
+  }
+
+  return {
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    cols,
+    rows,
+    heights,
+    baseGroundY,
+  };
+}
+
 function buildCheckpoints(samples: readonly TrackSample3D[], count = 8): TrackCheckpoint3D[] {
   const cps: TrackCheckpoint3D[] = [];
   for (let i = 0; i < count; i += 1) {
@@ -559,13 +836,57 @@ function placeRamp(
   };
 }
 
+const PROP_FOOTPRINT_RADIUS: Record<TrackPropKind, number> = {
+  palm: 2.2,
+  cypress: 2.0,
+  pine: 2.6,
+  cactus: 1.4,
+  dead_tree: 2.2,
+  lamp: 0.9,
+  billboard: 2.5,
+  umbrella: 1.7,
+  rock: 3.6,
+  basalt: 3.0,
+  lava_vent: 3.6,
+  villa: 6.2,
+  chalet: 6.2,
+  tower: 8.0,
+  mesa: 8.6,
+  lighthouse: 5.0,
+  yacht: 6.2,
+  rock_arch: 4.5,
+  neon_sign: 5.5,
+  grandstand: 9.5,
+  waterfall_cliff: 7.5,
+};
+
+function isPropClearOfTrack(
+  px: number,
+  pz: number,
+  radius: number,
+  samples: readonly TrackSample3D[],
+  extraMargin = 3.5,
+): boolean {
+  for (let j = 0; j < samples.length; j += 1) {
+    const s = samples[j];
+    const tunnelPad = s.isTunnel ? 4.5 : 0;
+    const minDist = s.halfWidth + s.shoulderWidth + radius + extraMargin + tunnelPad;
+    const dx = px - s.x;
+    const dz = pz - s.z;
+    if (dx * dx + dz * dz < minDist * minDist) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function generateTrackSideProps(
   samples: readonly TrackSample3D[],
   config: {
     step: number;
     minOffset: number;
     maxOffset: number;
-    kinds: TrackPropSeed['kind'][];
+    kinds: TrackPropKind[];
     seed: number;
     colors?: string[];
     skipWaterBelowY?: number;
@@ -630,6 +951,167 @@ function generateTrackSideProps(
   return props;
 }
 
+/**
+ * Generador avanzado de decoración en múltiples anillos (borde de pista + laderas/fondos),
+ * con verificación de huella real contra TODA la pista y apoyo exacto en terreno 3D.
+ */
+function generateGroundedBiomeProps(params: {
+  samples: readonly TrackSample3D[];
+  terrainGrid: TrackTerrainGrid3D;
+  palette: TrackPalette3D;
+  seed: number;
+  nearStep: number;
+  nearKinds: TrackPropKind[];
+  farKinds: TrackPropKind[];
+  colors?: string[];
+  extraSeeds?: Array<{
+    kind: TrackPropKind;
+    x: number;
+    z: number;
+    scale: number;
+    yaw: number;
+    colorHex?: string;
+    isWaterSurface?: boolean;
+    allowOverheadRoad?: boolean;
+  }>;
+}): TrackPropSeed[] {
+  const { samples, terrainGrid, palette } = params;
+  const placed: TrackPropSeed[] = [];
+  let rng = params.seed;
+  const nextRand = () => {
+    rng = (rng * 1664525 + 1013904223) >>> 0;
+    return rng / 4294967296;
+  };
+
+  const tryPlace = (
+    kind: TrackPropKind,
+    px: number,
+    pz: number,
+    scale: number,
+    yaw: number,
+    colorHex?: string,
+    opts?: {
+      isWaterSurface?: boolean;
+      allowOverheadRoad?: boolean;
+      minRoadMargin?: number;
+      minSlopeOk?: boolean;
+    },
+  ): boolean => {
+    const footprint = PROP_FOOTPRINT_RADIUS[kind] * scale;
+
+    if (!opts?.allowOverheadRoad) {
+      if (!isPropClearOfTrack(px, pz, footprint, samples, opts?.minRoadMargin ?? 3.8)) {
+        return false;
+      }
+    }
+
+    const groundY = sampleTerrainGridHeight(terrainGrid, px, pz);
+    if (opts?.isWaterSurface) {
+      if (!palette.waterOrLavaHex || groundY > palette.waterLevelY - 0.8) {
+        return false;
+      }
+    } else if (palette.waterOrLavaHex) {
+      const minClearAboveWater =
+        kind === 'waterfall_cliff' ? -4.5 : kind === 'umbrella' ? 0.1 : 0.45;
+      if (groundY < palette.waterLevelY + minClearAboveWater) {
+        return false;
+      }
+    }
+
+    // Evitar encimamiento entre props cercanos
+    for (let k = 0; k < placed.length; k += 1) {
+      const ex = placed[k];
+      const exFootprint = PROP_FOOTPRINT_RADIUS[ex.kind] * ex.scale;
+      const minSep = (footprint + exFootprint) * 0.86;
+      const dx = px - ex.x;
+      const dz = pz - ex.z;
+      if (dx * dx + dz * dz < minSep * minSep) {
+        return false;
+      }
+    }
+
+    placed.push({
+      kind,
+      x: px,
+      y: opts?.isWaterSurface ? palette.waterLevelY : groundY,
+      z: pz,
+      scale,
+      yaw,
+      colorHex,
+    });
+    return true;
+  };
+
+  // 1. Landmarks explícitos primero para asegurar su prioridad
+  if (params.extraSeeds) {
+    for (const ex of params.extraSeeds) {
+      tryPlace(ex.kind, ex.x, ex.z, ex.scale, ex.yaw, ex.colorHex, {
+        isWaterSurface: ex.isWaterSurface,
+        allowOverheadRoad: ex.allowOverheadRoad,
+        minRoadMargin: 3.0,
+      });
+    }
+  }
+
+  // 2. Anillo cercano a lo largo de toda la pista (borde limpio + variedad rica)
+  for (let i = 0; i < samples.length; i += params.nearStep) {
+    const s = samples[i];
+    if (s.isBridge || s.isTunnel) continue;
+
+    for (const side of [-1, 1] as const) {
+      if (nextRand() < 0.12) continue;
+      const kind = params.nearKinds[Math.floor(nextRand() * params.nearKinds.length)];
+      const scale =
+        kind === 'lamp'
+          ? 1.0
+          : kind === 'villa' || kind === 'chalet' || kind === 'mesa'
+            ? 0.9 + nextRand() * 0.45
+            : 0.9 + nextRand() * 0.75;
+      const extraDist =
+        kind === 'lamp'
+          ? 2.6 + nextRand() * 1.4
+          : 5.5 + nextRand() * 24.0;
+      const dist = s.halfWidth + s.shoulderWidth + extraDist;
+      const px = s.x + s.rx * side * dist;
+      const pz = s.z + s.rz * side * dist;
+      const yaw =
+        kind === 'lamp'
+          ? Math.atan2(s.tx, s.tz) + (side === 1 ? Math.PI * 0.5 : -Math.PI * 0.5)
+          : nextRand() * Math.PI * 2;
+      const colorHex =
+        params.colors && params.colors.length > 0
+          ? params.colors[Math.floor(nextRand() * params.colors.length)]
+          : undefined;
+      tryPlace(kind, px, pz, scale, yaw, colorHex, {
+        minRoadMargin: kind === 'lamp' ? 1.2 : 3.8,
+      });
+    }
+  }
+
+  // 3. Anillo medio y fondo panorámico (bosques, formaciones rocosas, construcciones lejanas)
+  for (let i = 0; i < samples.length; i += Math.max(4, params.nearStep)) {
+    const s = samples[i];
+    for (const side of [-1, 1] as const) {
+      if (nextRand() < 0.28) continue;
+      const kind = params.farKinds[Math.floor(nextRand() * params.farKinds.length)];
+      const scale =
+        kind === 'mesa' || kind === 'rock' || kind === 'basalt'
+          ? 1.15 + nextRand() * 1.25
+          : 0.95 + nextRand() * 0.85;
+      const dist = s.halfWidth + s.shoulderWidth + 30 + nextRand() * 95;
+      const px = s.x + s.rx * side * dist;
+      const pz = s.z + s.rz * side * dist;
+      const colorHex =
+        params.colors && params.colors.length > 0
+          ? params.colors[Math.floor(nextRand() * params.colors.length)]
+          : undefined;
+      tryPlace(kind, px, pz, scale, nextRand() * Math.PI * 2, colorHex, { minRoadMargin: 6.0 });
+    }
+  }
+
+  return placed;
+}
+
 function buildTrackDefinition(params: {
   id: Racing3DTrackId;
   name: string;
@@ -638,12 +1120,25 @@ function buildTrackDefinition(params: {
   biomeLabel: string;
   palette: TrackPalette3D;
   waypoints: readonly TrackWaypoint3D[];
+  sampleCount?: number;
   boostSpec: Array<{ progress: number; lateral?: number; width?: number; length?: number }>;
   rampSpec: Array<{ progress: number; lateral?: number; launchVy?: number; width?: number; length?: number }>;
   propConfig: Parameters<typeof generateTrackSideProps>[1];
   extraProps?: TrackPropSeed[];
+  groundedBiome?: {
+    nearStep: number;
+    nearKinds: TrackPropKind[];
+    farKinds: TrackPropKind[];
+    colors?: string[];
+    extraBuilder?: (
+      samples: readonly TrackSample3D[],
+    ) => NonNullable<Parameters<typeof generateGroundedBiomeProps>[0]['extraSeeds']>;
+  };
 }): Racing3DTrackDefinition {
-  const { samples, totalLength, elevationGain } = buildTrackSamples3D(params.waypoints, 420);
+  const { samples, totalLength, elevationGain } = buildTrackSamples3D(
+    params.waypoints,
+    params.sampleCount ?? 420,
+  );
   const checkpoints = buildCheckpoints(samples, 8);
   const boostPads = params.boostSpec.map((b, idx) =>
     placeBoostPad(samples, `${params.id}-boost-${idx}`, b.progress, b.lateral ?? 0, b.width, b.length),
@@ -659,8 +1154,27 @@ function buildTrackDefinition(params: {
       r.length,
     ),
   );
-  const generatedProps = generateTrackSideProps(samples, params.propConfig);
-  const props = [...generatedProps, ...(params.extraProps ?? [])];
+
+  let terrainGrid: TrackTerrainGrid3D | null = null;
+  let props: TrackPropSeed[];
+
+  if (params.groundedBiome) {
+    terrainGrid = buildTerrainGridForTrack(params.id, samples, params.palette);
+    props = generateGroundedBiomeProps({
+      samples,
+      terrainGrid,
+      palette: params.palette,
+      seed: params.propConfig.seed,
+      nearStep: params.groundedBiome.nearStep,
+      nearKinds: params.groundedBiome.nearKinds,
+      farKinds: params.groundedBiome.farKinds,
+      colors: params.groundedBiome.colors,
+      extraSeeds: params.groundedBiome.extraBuilder?.(samples),
+    });
+  } else {
+    const generatedProps = generateTrackSideProps(samples, params.propConfig);
+    props = [...generatedProps, ...(params.extraProps ?? [])];
+  }
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -687,6 +1201,7 @@ function buildTrackDefinition(params: {
     boostPads,
     ramps,
     props,
+    terrainGrid,
     boundsMinX: minX,
     boundsMaxX: maxX,
     boundsMinZ: minZ,
@@ -695,20 +1210,21 @@ function buildTrackDefinition(params: {
 }
 
 // ============================================================================
-// CIRCUITO 1: COSTA DEL SOL (Escenario inaugural obligatorio Etapa 3)
+// CIRCUITO 1: COSTA DEL SOL (Riviera mediterránea con S costeras, túnel y viaducto)
 // ============================================================================
 const COSTA_DEL_SOL = buildTrackDefinition({
   id: 'costa-del-sol',
   name: 'Costa del Sol',
   subtitle:
-    'Autopista mediterránea entre acantilados dorados, viaducto sobre bahía turquesa, túnel costero y curvas amplias con peralte.',
+    'Autopista costera entre palmeras y villas, S panorámicas en acantilados, túnel de piedra, gran viaducto sobre bahía turquesa y horquilla playera.',
   difficultyLabel: 'Fácil',
   biomeLabel: 'Costa Mediterránea',
+  sampleCount: 560,
   palette: {
     skyTopHex: '#1D6FD8',
     skyHorizonHex: '#93D5FA',
     fogHex: '#A6DDFB',
-    fogDensity: 0.0011,
+    fogDensity: 0.00095,
     groundHex: '#E5C687',
     groundAccentHex: '#65A30D',
     waterOrLavaHex: '#0EA5E9',
@@ -726,47 +1242,79 @@ const COSTA_DEL_SOL = buildTrackDefinition({
     isNight: false,
   },
   waypoints: [
-    { x: -15, y: 2.2, z: 168, halfWidth: 16.5, bankDeg: 0, surface: 'asphalt' },
-    { x: 115, y: 2.2, z: 168, halfWidth: 16.2, bankDeg: -2, surface: 'asphalt' },
-    { x: 225, y: 5.5, z: 118, halfWidth: 15.8, bankDeg: -8, surface: 'asphalt' },
-    { x: 252, y: 12.0, z: 10, halfWidth: 15.0, bankDeg: -6, surface: 'asphalt', isTunnel: true },
-    { x: 192, y: 15.5, z: -102, halfWidth: 15.4, bankDeg: -5, surface: 'asphalt' },
-    { x: 75, y: 13.5, z: -162, halfWidth: 15.0, bankDeg: 0, surface: 'coast_stone', isBridge: true },
-    { x: -45, y: 9.0, z: -112, halfWidth: 15.8, bankDeg: 6, surface: 'asphalt' },
-    { x: -145, y: 6.5, z: -178, halfWidth: 17.0, bankDeg: -9, surface: 'asphalt' },
-    { x: -245, y: 8.0, z: -98, halfWidth: 16.0, bankDeg: -7, surface: 'asphalt' },
-    { x: -252, y: 4.5, z: 22, halfWidth: 15.8, bankDeg: -6, surface: 'asphalt' },
-    { x: -185, y: 2.4, z: 130, halfWidth: 16.2, bankDeg: -4, surface: 'asphalt' },
-    { x: -95, y: 2.2, z: 168, halfWidth: 16.5, bankDeg: 0, surface: 'asphalt' },
+    { x: -80, y: 2.2, z: 188, halfWidth: 16.5, bankDeg: 0, surface: 'asphalt' },
+    { x: 45, y: 2.2, z: 188, halfWidth: 16.5, bankDeg: 0, surface: 'asphalt' },
+    { x: 168, y: 2.2, z: 188, halfWidth: 16.5, bankDeg: -2, surface: 'asphalt' },
+    { x: 265, y: 4.5, z: 142, halfWidth: 16.2, bankDeg: -7, surface: 'asphalt' },
+    { x: 288, y: 9.5, z: 42, halfWidth: 15.8, bankDeg: -6, surface: 'asphalt' },
+    { x: 205, y: 14.5, z: -28, halfWidth: 15.6, bankDeg: 7, surface: 'asphalt' },
+    { x: 272, y: 18.0, z: -120, halfWidth: 15.6, bankDeg: -7, surface: 'asphalt' },
+    { x: 205, y: 20.0, z: -215, halfWidth: 15.2, bankDeg: -5, surface: 'asphalt', isTunnel: true },
+    { x: 105, y: 20.0, z: -245, halfWidth: 15.0, bankDeg: -4, surface: 'asphalt', isTunnel: true },
+    { x: 10, y: 18.0, z: -200, halfWidth: 15.2, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -75, y: 15.5, z: -130, halfWidth: 15.2, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -155, y: 9.0, z: -195, halfWidth: 16.4, bankDeg: -8, surface: 'asphalt' },
+    { x: -260, y: 4.5, z: -158, halfWidth: 16.4, bankDeg: -7, surface: 'asphalt' },
+    { x: -242, y: 3.0, z: -55, halfWidth: 16.0, bankDeg: 6, surface: 'asphalt' },
+    { x: -150, y: 3.2, z: 8, halfWidth: 16.2, bankDeg: -7, surface: 'asphalt' },
+    { x: -258, y: 4.8, z: 78, halfWidth: 16.4, bankDeg: -8, surface: 'asphalt' },
+    { x: -218, y: 2.6, z: 165, halfWidth: 16.5, bankDeg: -5, surface: 'asphalt' },
+    { x: -152, y: 2.2, z: 188, halfWidth: 16.5, bankDeg: 0, surface: 'asphalt' },
   ],
   boostSpec: [
-    { progress: 0.055, lateral: -3.2 },
-    { progress: 0.38, lateral: 2.5 },
-    { progress: 0.77, lateral: 0 },
+    { progress: 0.055, lateral: -2.8 },
+    { progress: 0.35, lateral: 0 },
+    { progress: 0.56, lateral: 2.5 },
+    { progress: 0.85, lateral: 0 },
   ],
-  rampSpec: [{ progress: 0.89, lateral: 0, launchVy: 13.5, width: 8.5, length: 10.5 }],
+  rampSpec: [
+    { progress: 0.63, lateral: 0, launchVy: 13.5, width: 8.8, length: 10.5 },
+    { progress: 0.92, lateral: 0, launchVy: 13.2, width: 8.8, length: 10.5 },
+  ],
   propConfig: {
-    step: 6,
+    step: 5,
     minOffset: 6,
-    maxOffset: 32,
-    kinds: ['palm', 'villa', 'rock', 'lamp'],
+    maxOffset: 34,
+    kinds: ['palm', 'villa', 'cypress', 'rock', 'lamp'],
     seed: 104729,
-    colors: ['#F8FAFC', '#FEF3C7', '#FDE68A'],
-    skipWaterBelowY: 3.5,
   },
-  extraProps: [
-    { kind: 'lighthouse', x: 210, y: 16.5, z: -150, scale: 2.5, yaw: 0.8 },
-    { kind: 'yacht', x: 60, y: -2.0, z: -210, scale: 1.8, yaw: 0.4 },
-    { kind: 'yacht', x: -40, y: -2.0, z: -230, scale: 1.6, yaw: -0.6 },
-    { kind: 'yacht', x: 130, y: -2.0, z: -240, scale: 2.0, yaw: 1.1 },
-    { kind: 'umbrella', x: 80, y: 1.5, z: -125, scale: 1.2, yaw: 0 },
-    { kind: 'umbrella', x: 72, y: 1.5, z: -130, scale: 1.2, yaw: 0.5 },
-    { kind: 'umbrella', x: 65, y: 1.5, z: -122, scale: 1.1, yaw: -0.4 },
-  ],
+  groundedBiome: {
+    nearStep: 3,
+    nearKinds: ['palm', 'palm', 'palm', 'cypress', 'cypress', 'rock', 'villa', 'lamp', 'lamp'],
+    farKinds: ['palm', 'palm', 'cypress', 'cypress', 'villa', 'rock', 'rock'],
+    colors: ['#F8FAFC', '#FEF3C7', '#FDE68A', '#FED7AA'],
+    extraBuilder: (samples) => {
+      const sStart = getSample3DAtProgress(samples, 0.015);
+      const standYaw = Math.atan2(sStart.tx, sStart.tz) + Math.PI * 0.5;
+      return [
+        // Tribunas frente a la recta de meta
+        { kind: 'grandstand', x: sStart.x + sStart.rx * -33, z: sStart.z + sStart.rz * -33, scale: 1.0, yaw: standYaw },
+        { kind: 'grandstand', x: sStart.x + sStart.rx * 33 + sStart.tx * 28, z: sStart.z + sStart.rz * 33 + sStart.tz * 28, scale: 1.0, yaw: standYaw + Math.PI },
+        // Faro sobre promontorio costero este
+        { kind: 'lighthouse', x: 282, z: -205, scale: 2.2, yaw: 0.6 },
+        // Yates flotando en la bahía turquesa y mar abierto
+        { kind: 'yacht', x: -12, z: -255, scale: 1.7, yaw: 0.4, isWaterSurface: true },
+        { kind: 'yacht', x: 45, z: -275, scale: 1.9, yaw: -0.5, isWaterSurface: true },
+        { kind: 'yacht', x: -55, z: -295, scale: 1.6, yaw: 1.2, isWaterSurface: true },
+        { kind: 'yacht', x: 395, z: -60, scale: 1.8, yaw: 0.8, isWaterSurface: true },
+        { kind: 'yacht', x: 395, z: 75, scale: 1.6, yaw: -0.9, isWaterSurface: true },
+        // Sombrillas sobre playa y cala norte/oeste
+        { kind: 'umbrella', x: -192, z: -130, scale: 1.25, yaw: 0.2, colorHex: '#F97316' },
+        { kind: 'umbrella', x: -200, z: -120, scale: 1.2, yaw: 0.8, colorHex: '#0EA5E9' },
+        { kind: 'umbrella', x: -182, z: -118, scale: 1.15, yaw: -0.4, colorHex: '#EAB308' },
+        { kind: 'umbrella', x: -122, z: -235, scale: 1.2, yaw: 0.5, colorHex: '#EC4899' },
+        { kind: 'umbrella', x: -134, z: -230, scale: 1.2, yaw: -0.3, colorHex: '#10B981' },
+        // Villas panorámicas adicionales en laderas interiores
+        { kind: 'villa', x: 110, z: 95, scale: 1.25, yaw: 0.7, colorHex: '#F8FAFC' },
+        { kind: 'villa', x: 55, z: 92, scale: 1.15, yaw: -0.4, colorHex: '#FEF3C7' },
+        { kind: 'villa', x: -45, z: 95, scale: 1.3, yaw: 1.1, colorHex: '#FED7AA' },
+      ];
+    },
+  },
 });
 
 // ============================================================================
-// CIRCUITO 2: METRÓPOLIS NEÓN (Autopista nocturna con paso a desnivel real)
+// CIRCUITO 2: METRÓPOLIS NEÓN (INTACTO POR REQUERIMIENTO ESTRICTO)
 // ============================================================================
 const METROPOLIS_NEON = buildTrackDefinition({
   id: 'metropolis-neon',
@@ -837,20 +1385,21 @@ const METROPOLIS_NEON = buildTrackDefinition({
 });
 
 // ============================================================================
-// CIRCUITO 3: MONTAÑA EXTREMA (Puerto alpino con gran desnivel y puente)
+// CIRCUITO 3: MONTAÑA EXTREMA (Horquillas de ascenso, túnel alpino, puente y descenso rally)
 // ============================================================================
 const MONTANA_EXTREMA = buildTrackDefinition({
   id: 'montana-extrema',
   name: 'Montaña Extrema',
   subtitle:
-    'Ascenso alpino entre pinos nevados, puente colgante sobre garganta rocosa, túnel excavado en roca y descenso vertiginoso.',
+    'Puerto alpino con horquillas en subida, túnel excavado en la cumbre, puente colgante sobre cascada glacial y descenso técnico sobre nieve y tierra.',
   difficultyLabel: 'Alta',
   biomeLabel: 'Cordillera Alpina',
+  sampleCount: 600,
   palette: {
     skyTopHex: '#0F4C81',
     skyHorizonHex: '#DBEAFE',
     fogHex: '#CBD5E1',
-    fogDensity: 0.0014,
+    fogDensity: 0.00115,
     groundHex: '#E2E8F0',
     groundAccentHex: '#475569',
     waterOrLavaHex: '#38BDF8',
@@ -862,61 +1411,83 @@ const MONTANA_EXTREMA = buildTrackDefinition({
     barrierHex: '#94A3B8',
     accentHex: '#38BDF8',
     sunColorHex: '#FFFFFF',
-    sunIntensity: 1.75,
+    sunIntensity: 1.78,
     ambientSkyHex: '#BAE6FD',
     ambientGroundHex: '#64748B',
     isNight: false,
   },
   waypoints: [
-    { x: -45, y: 2.0, z: 180, halfWidth: 15.6, bankDeg: 0, surface: 'snow_asphalt' },
-    { x: 95, y: 3.0, z: 180, halfWidth: 15.6, bankDeg: -3, surface: 'snow_asphalt' },
-    { x: 220, y: 10.0, z: 120, halfWidth: 15.6, bankDeg: -8, surface: 'asphalt' },
-    { x: 245, y: 19.5, z: -15, halfWidth: 15.0, bankDeg: -9, surface: 'asphalt' },
-    { x: 155, y: 26.5, z: -135, halfWidth: 14.8, bankDeg: -7, surface: 'snow_asphalt', isTunnel: true },
-    { x: 20, y: 29.0, z: -178, halfWidth: 14.4, bankDeg: 0, surface: 'coast_stone', isBridge: true },
-    { x: -115, y: 24.0, z: -145, halfWidth: 15.6, bankDeg: -8, surface: 'asphalt' },
-    { x: -92, y: 17.0, z: -48, halfWidth: 16.5, bankDeg: 8, surface: 'dirt' },
-    { x: -215, y: 12.5, z: -12, halfWidth: 16.0, bankDeg: -9, surface: 'asphalt' },
-    { x: -245, y: 7.0, z: 102, halfWidth: 15.8, bankDeg: -8, surface: 'snow_asphalt' },
-    { x: -145, y: 2.5, z: 175, halfWidth: 15.8, bankDeg: -4, surface: 'snow_asphalt' },
+    { x: -75, y: 2.5, z: 215, halfWidth: 16.0, bankDeg: 0, surface: 'snow_asphalt' },
+    { x: 85, y: 2.5, z: 215, halfWidth: 16.0, bankDeg: 0, surface: 'snow_asphalt' },
+    { x: 225, y: 6.5, z: 175, halfWidth: 15.8, bankDeg: -7, surface: 'snow_asphalt' },
+    { x: 270, y: 14.0, z: 65, halfWidth: 15.6, bankDeg: -8, surface: 'asphalt' },
+    { x: 175, y: 19.5, z: 10, halfWidth: 15.6, bankDeg: 7, surface: 'asphalt' },
+    { x: 135, y: 24.5, z: -75, halfWidth: 15.4, bankDeg: 5, surface: 'asphalt' },
+    { x: 245, y: 30.5, z: -145, halfWidth: 15.4, bankDeg: -8, surface: 'snow_asphalt' },
+    { x: 180, y: 34.5, z: -245, halfWidth: 14.8, bankDeg: -5, surface: 'snow_asphalt', isTunnel: true },
+    { x: 55, y: 35.0, z: -255, halfWidth: 14.8, bankDeg: 0, surface: 'snow_asphalt', isTunnel: true },
+    { x: -50, y: 32.0, z: -195, halfWidth: 14.8, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -140, y: 26.5, z: -110, halfWidth: 14.8, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -255, y: 22.0, z: -175, halfWidth: 16.0, bankDeg: -8, surface: 'asphalt' },
+    { x: -295, y: 15.0, z: -45, halfWidth: 16.4, bankDeg: -7, surface: 'dirt' },
+    { x: -175, y: 10.5, z: 35, halfWidth: 16.2, bankDeg: 7, surface: 'dirt' },
+    { x: -250, y: 6.5, z: 135, halfWidth: 16.0, bankDeg: -8, surface: 'snow_asphalt' },
+    { x: -175, y: 2.5, z: 212, halfWidth: 16.0, bankDeg: -4, surface: 'snow_asphalt' },
   ],
   boostSpec: [
-    { progress: 0.04, lateral: 0 },
-    { progress: 0.45, lateral: 0 },
-    { progress: 0.84, lateral: -2.5 },
+    { progress: 0.045, lateral: 0 },
+    { progress: 0.34, lateral: -2.0 },
+    { progress: 0.56, lateral: 0 },
+    { progress: 0.87, lateral: 2.2 },
   ],
   rampSpec: [
-    { progress: 0.56, lateral: 0, launchVy: 14.5, width: 8.5, length: 10.0 },
-    { progress: 0.91, lateral: 2.4, launchVy: 13.0, width: 7.8, length: 9.5 },
+    { progress: 0.58, lateral: 0, launchVy: 13.8, width: 8.6, length: 10.0 },
+    { progress: 0.91, lateral: 0, launchVy: 13.5, width: 8.6, length: 10.0 },
   ],
   propConfig: {
-    step: 5,
+    step: 4,
     minOffset: 6,
-    maxOffset: 34,
+    maxOffset: 36,
     kinds: ['pine', 'rock', 'chalet'],
     seed: 339817,
-    colors: ['#E2E8F0', '#92400E', '#B45309'],
   },
-  extraProps: [
-    { kind: 'rock_arch', x: -100, y: 22.0, z: -110, scale: 3.2, yaw: 0.5 },
-  ],
+  groundedBiome: {
+    nearStep: 3,
+    nearKinds: ['pine', 'pine', 'pine', 'pine', 'rock', 'rock', 'chalet', 'lamp', 'lamp'],
+    farKinds: ['pine', 'pine', 'pine', 'rock', 'rock', 'chalet'],
+    colors: ['#E2E8F0', '#92400E', '#B45309', '#78350F'],
+    extraBuilder: (samples) => {
+      const sStart = getSample3DAtProgress(samples, 0.015);
+      const standYaw = Math.atan2(sStart.tx, sStart.tz) + Math.PI * 0.5;
+      return [
+        { kind: 'grandstand', x: sStart.x + sStart.rx * -32, z: sStart.z + sStart.rz * -32, scale: 1.0, yaw: standYaw },
+        // Cascada alpina cayendo hacia la garganta del puente
+        { kind: 'waterfall_cliff', x: -145, z: -265, scale: 2.2, yaw: 0.55, colorHex: '#38BDF8' },
+        // Aldea alpina panorámica en pradera central
+        { kind: 'chalet', x: 25, z: 115, scale: 1.25, yaw: 0.4, colorHex: '#92400E' },
+        { kind: 'chalet', x: -35, z: 120, scale: 1.15, yaw: -0.6, colorHex: '#78350F' },
+        { kind: 'chalet', x: -5, z: 80, scale: 1.3, yaw: 1.1, colorHex: '#B45309' },
+      ];
+    },
+  },
 });
 
 // ============================================================================
-// CIRCUITO 4: DESIERTO ROJO (Cañones rojizos, rectas a fondo y sector de tierra)
+// CIRCUITO 4: DESIERTO ROJO (Cañones de arenisca, arco natural, túnel y rally)
 // ============================================================================
 const DESIERTO_ROJO = buildTrackDefinition({
   id: 'desierto-rojo',
   name: 'Desierto Rojo',
   subtitle:
-    'Cañones de arenisca rojiza al atardecer, arco natural de roca, sector de tierra compactada y súper rampa sobre cauce seco.',
+    'Recta de máxima velocidad, curvas enlazadas entre mesas rojizas, arco natural de piedra, túnel de cañón, puente sobre cauce seco y dunas rápidas.',
   difficultyLabel: 'Media',
   biomeLabel: 'Cañón Árido',
+  sampleCount: 560,
   palette: {
     skyTopHex: '#EA580C',
     skyHorizonHex: '#FDE68A',
     fogHex: '#FDBA74',
-    fogDensity: 0.0012,
+    fogDensity: 0.00098,
     groundHex: '#D97706',
     groundAccentHex: '#B45309',
     waterOrLavaHex: null,
@@ -934,51 +1505,83 @@ const DESIERTO_ROJO = buildTrackDefinition({
     isNight: false,
   },
   waypoints: [
-    { x: -30, y: 2.0, z: 185, halfWidth: 16.6, bankDeg: 0, surface: 'asphalt' },
-    { x: 135, y: 2.0, z: 185, halfWidth: 16.6, bankDeg: 0, surface: 'asphalt' },
-    { x: 265, y: 4.5, z: 120, halfWidth: 16.4, bankDeg: -8, surface: 'asphalt' },
-    { x: 255, y: 10.5, z: -20, halfWidth: 15.2, bankDeg: -5, surface: 'dirt', isTunnel: true },
-    { x: 165, y: 12.0, z: -155, halfWidth: 16.0, bankDeg: -8, surface: 'dirt' },
-    { x: 15, y: 9.0, z: -185, halfWidth: 15.0, bankDeg: 0, surface: 'coast_stone', isBridge: true },
-    { x: -135, y: 6.0, z: -145, halfWidth: 16.6, bankDeg: -7, surface: 'sand' },
-    { x: -245, y: 4.0, z: -55, halfWidth: 17.0, bankDeg: -9, surface: 'dirt' },
-    { x: -225, y: 2.5, z: 88, halfWidth: 16.4, bankDeg: -7, surface: 'asphalt' },
-    { x: -145, y: 2.0, z: 180, halfWidth: 16.6, bankDeg: -4, surface: 'asphalt' },
+    { x: -75, y: 2.5, z: 205, halfWidth: 16.6, bankDeg: 0, surface: 'asphalt' },
+    { x: 95, y: 2.5, z: 205, halfWidth: 16.6, bankDeg: 0, surface: 'asphalt' },
+    { x: 235, y: 4.5, z: 155, halfWidth: 16.4, bankDeg: -8, surface: 'asphalt' },
+    { x: 275, y: 9.0, z: 35, halfWidth: 16.2, bankDeg: -7, surface: 'dirt' },
+    { x: 165, y: 12.5, z: -25, halfWidth: 16.0, bankDeg: 7, surface: 'dirt' },
+    { x: 245, y: 16.0, z: -135, halfWidth: 16.0, bankDeg: -7, surface: 'dirt' },
+    { x: 175, y: 17.5, z: -235, halfWidth: 15.2, bankDeg: -5, surface: 'dirt', isTunnel: true },
+    { x: 65, y: 16.5, z: -245, halfWidth: 15.0, bankDeg: 0, surface: 'dirt', isTunnel: true },
+    { x: -45, y: 13.0, z: -175, halfWidth: 15.2, bankDeg: 0, surface: 'coast_stone', isBridge: true },
+    { x: -145, y: 9.5, z: -225, halfWidth: 16.6, bankDeg: -7, surface: 'sand' },
+    { x: -265, y: 7.5, z: -145, halfWidth: 17.0, bankDeg: -9, surface: 'sand' },
+    { x: -175, y: 6.0, z: -45, halfWidth: 16.4, bankDeg: 7, surface: 'dirt' },
+    { x: -265, y: 4.5, z: 55, halfWidth: 16.6, bankDeg: -8, surface: 'dirt' },
+    { x: -195, y: 2.5, z: 175, halfWidth: 16.6, bankDeg: -5, surface: 'asphalt' },
   ],
   boostSpec: [
-    { progress: 0.06, lateral: 0 },
-    { progress: 0.48, lateral: -2.0 },
-    { progress: 0.83, lateral: 0 },
+    { progress: 0.055, lateral: 0 },
+    { progress: 0.34, lateral: -2.0 },
+    { progress: 0.62, lateral: 0 },
+    { progress: 0.87, lateral: 0 },
   ],
-  rampSpec: [{ progress: 0.51, lateral: 0, launchVy: 16.0, width: 9.5, length: 11.0 }],
+  rampSpec: [
+    { progress: 0.56, lateral: 0, launchVy: 15.2, width: 9.2, length: 10.8 },
+    { progress: 0.91, lateral: 0, launchVy: 14.5, width: 9.2, length: 10.8 },
+  ],
   propConfig: {
-    step: 5,
+    step: 4,
     minOffset: 7,
-    maxOffset: 36,
+    maxOffset: 38,
     kinds: ['mesa', 'cactus', 'rock'],
     seed: 511991,
-    colors: ['#C2410C', '#9A3412', '#B45309'],
   },
-  extraProps: [
-    { kind: 'rock_arch', x: 215, y: 12.0, z: -90, scale: 3.8, yaw: -0.3 },
-  ],
+  groundedBiome: {
+    nearStep: 3,
+    nearKinds: ['cactus', 'cactus', 'rock', 'rock', 'mesa', 'lamp', 'lamp'],
+    farKinds: ['mesa', 'mesa', 'rock', 'rock', 'cactus'],
+    colors: ['#C2410C', '#9A3412', '#B45309', '#D97706'],
+    extraBuilder: (samples) => {
+      const sStart = getSample3DAtProgress(samples, 0.015);
+      const standYaw = Math.atan2(sStart.tx, sStart.tz) + Math.PI * 0.5;
+      // Arco natural cruzando limpiamente sobre un tramo recto del cañón (pilares a ±27.5m, fuera de barreras!)
+      const sArch = getSample3DAtProgress(samples, 0.89);
+      return [
+        { kind: 'grandstand', x: sStart.x + sStart.rx * -33, z: sStart.z + sStart.rz * -33, scale: 1.0, yaw: standYaw },
+        {
+          kind: 'rock_arch',
+          x: sArch.x,
+          z: sArch.z,
+          scale: 2.5,
+          yaw: Math.atan2(sArch.tx, sArch.tz),
+          allowOverheadRoad: true,
+        },
+        // Mesas monumentales en el interior y perímetro del cañón
+        { kind: 'mesa', x: 35, z: 65, scale: 1.6, yaw: 0.4, colorHex: '#C2410C' },
+        { kind: 'mesa', x: -55, z: 75, scale: 1.4, yaw: -0.7, colorHex: '#9A3412' },
+        { kind: 'mesa', x: 75, z: -115, scale: 1.8, yaw: 1.1, colorHex: '#B45309' },
+      ];
+    },
+  },
 });
 
 // ============================================================================
-// CIRCUITO 5: ISLA VOLCÁNICA (Caldera activa con túnel de obsidiana y magma)
+// CIRCUITO 5: ISLA VOLCÁNICA (Caldera activa con tubo de obsidiana, puentes y lava)
 // ============================================================================
 const ISLA_VOLCANICA = buildTrackDefinition({
   id: 'isla-volcanica',
   name: 'Isla Volcánica',
   subtitle:
-    'Caldera volcánica rodeada de ríos de lava incandescente, tubo de obsidiana, puentes metálicos y doble salto extremo.',
+    'Borde de cráter volcánico con ríos y cascadas de lava incandescente, túnel de obsidiana, puente metálico sobre la caldera y S técnicas de magma.',
   difficultyLabel: 'Extrema',
   biomeLabel: 'Caldera Activa',
+  sampleCount: 580,
   palette: {
     skyTopHex: '#1F1215',
     skyHorizonHex: '#991B1B',
     fogHex: '#450A0A',
-    fogDensity: 0.0017,
+    fogDensity: 0.00145,
     groundHex: '#27272A',
     groundAccentHex: '#3F3F46',
     waterOrLavaHex: '#F97316',
@@ -991,47 +1594,62 @@ const ISLA_VOLCANICA = buildTrackDefinition({
     barrierHex: '#52525B',
     accentHex: '#EF4444',
     sunColorHex: '#FDBA74',
-    sunIntensity: 1.45,
+    sunIntensity: 1.5,
     ambientSkyHex: '#F87171',
     ambientGroundHex: '#7C2D12',
     isNight: true,
   },
   waypoints: [
-    { x: -35, y: 3.0, z: 185, halfWidth: 15.8, bankDeg: 0, surface: 'volcanic' },
-    { x: 115, y: 3.5, z: 185, halfWidth: 15.6, bankDeg: -3, surface: 'volcanic' },
-    { x: 235, y: 8.5, z: 112, halfWidth: 15.4, bankDeg: -9, surface: 'volcanic' },
-    { x: 238, y: 15.0, z: -32, halfWidth: 14.8, bankDeg: -7, surface: 'volcanic', isTunnel: true },
-    { x: 138, y: 18.0, z: -158, halfWidth: 15.2, bankDeg: -8, surface: 'asphalt' },
-    { x: 10, y: 14.5, z: -120, halfWidth: 14.6, bankDeg: 0, surface: 'asphalt', isBridge: true },
-    { x: -102, y: 17.5, z: -172, halfWidth: 15.6, bankDeg: -8, surface: 'volcanic' },
-    { x: -235, y: 12.0, z: -98, halfWidth: 15.8, bankDeg: -9, surface: 'volcanic' },
-    { x: -245, y: 6.5, z: 42, halfWidth: 15.6, bankDeg: -8, surface: 'volcanic' },
-    { x: -158, y: 3.2, z: 162, halfWidth: 15.8, bankDeg: -5, surface: 'volcanic' },
+    { x: -70, y: 3.5, z: 200, halfWidth: 16.0, bankDeg: 0, surface: 'volcanic' },
+    { x: 90, y: 3.5, z: 200, halfWidth: 16.0, bankDeg: 0, surface: 'volcanic' },
+    { x: 235, y: 7.5, z: 150, halfWidth: 15.8, bankDeg: -8, surface: 'volcanic' },
+    { x: 265, y: 14.5, z: 25, halfWidth: 15.6, bankDeg: -7, surface: 'volcanic' },
+    { x: 175, y: 19.5, z: -55, halfWidth: 15.0, bankDeg: 5, surface: 'volcanic', isTunnel: true },
+    { x: 225, y: 21.0, z: -165, halfWidth: 15.0, bankDeg: -6, surface: 'volcanic', isTunnel: true },
+    { x: 115, y: 20.5, z: -245, halfWidth: 15.6, bankDeg: -7, surface: 'volcanic' },
+    { x: -10, y: 17.5, z: -185, halfWidth: 14.8, bankDeg: 0, surface: 'asphalt', isBridge: true },
+    { x: -105, y: 16.0, z: -105, halfWidth: 14.8, bankDeg: 0, surface: 'asphalt', isBridge: true },
+    { x: -195, y: 17.0, z: -210, halfWidth: 16.0, bankDeg: -9, surface: 'volcanic' },
+    { x: -285, y: 11.5, z: -105, halfWidth: 16.0, bankDeg: -8, surface: 'volcanic' },
+    { x: -195, y: 8.0, z: -5, halfWidth: 16.0, bankDeg: 7, surface: 'volcanic' },
+    { x: -275, y: 5.5, z: 95, halfWidth: 16.0, bankDeg: -8, surface: 'volcanic' },
+    { x: -175, y: 3.5, z: 190, halfWidth: 16.0, bankDeg: -5, surface: 'volcanic' },
   ],
   boostSpec: [
     { progress: 0.05, lateral: 0 },
-    { progress: 0.34, lateral: 0 },
-    { progress: 0.68, lateral: 2.0 },
-    { progress: 0.88, lateral: 0 },
+    { progress: 0.25, lateral: 0 },
+    { progress: 0.56, lateral: 0 },
+    { progress: 0.88, lateral: 2.0 },
   ],
   rampSpec: [
-    { progress: 0.49, lateral: 0, launchVy: 15.5, width: 8.5, length: 10.0 },
+    { progress: 0.45, lateral: 0, launchVy: 14.8, width: 8.6, length: 10.2 },
     { progress: 0.91, lateral: 0, launchVy: 15.0, width: 9.0, length: 10.5 },
   ],
   propConfig: {
-    step: 5,
+    step: 4,
     minOffset: 6,
-    maxOffset: 32,
-    kinds: ['basalt', 'lava_vent', 'rock'],
+    maxOffset: 34,
+    kinds: ['basalt', 'lava_vent', 'rock', 'dead_tree'],
     seed: 882377,
-    colors: ['#18181B', '#27272A', '#EA580C'],
-    skipWaterBelowY: 3.2,
   },
-  extraProps: [
-    { kind: 'basalt', x: -70, y: 12.0, z: -145, scale: 2.2, yaw: 0 },
-    { kind: 'lava_vent', x: 50, y: 11.0, z: -140, scale: 2.0, yaw: 0.3 },
-    { kind: 'lava_vent', x: -170, y: 9.0, z: -130, scale: 2.4, yaw: -0.5 },
-  ],
+  groundedBiome: {
+    nearStep: 3,
+    nearKinds: ['basalt', 'basalt', 'rock', 'rock', 'dead_tree', 'lava_vent', 'lamp', 'lamp'],
+    farKinds: ['basalt', 'rock', 'rock', 'dead_tree', 'lava_vent'],
+    colors: ['#18181B', '#27272A', '#EA580C', '#3F3F46'],
+    extraBuilder: (samples) => {
+      const sStart = getSample3DAtProgress(samples, 0.015);
+      const standYaw = Math.atan2(sStart.tx, sStart.tz) + Math.PI * 0.5;
+      return [
+        { kind: 'grandstand', x: sStart.x + sStart.rx * -33, z: sStart.z + sStart.rz * -33, scale: 1.0, yaw: standYaw },
+        // Cascada de lava incandescente cayendo hacia el lago central de caldera
+        { kind: 'waterfall_cliff', x: 55, z: -275, scale: 2.2, yaw: 0.1, colorHex: '#F97316' },
+        { kind: 'lava_vent', x: 42, z: 75, scale: 2.1, yaw: 0.3 },
+        { kind: 'lava_vent', x: -75, z: 85, scale: 2.3, yaw: -0.5 },
+        { kind: 'basalt', x: -20, z: 105, scale: 2.0, yaw: 0.8 },
+      ];
+    },
+  },
 });
 
 export const RACING3D_TRACKS: readonly Racing3DTrackDefinition[] = [

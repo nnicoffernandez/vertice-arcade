@@ -405,13 +405,16 @@ export class Racing3DRenderer {
   }
 
   private updateScene(nowMs: number, dt: number): void {
-    // Animar almohadillas turbo y agua
+    // Animar almohadillas turbo, cascadas y agua
     if (this.trackHandles) {
       if (this.trackHandles.boostMeshes.length > 0) {
         const mat = this.trackHandles.boostMeshes[0].material as THREE.MeshBasicMaterial;
         if (mat.map) {
           mat.map.offset.y = (mat.map.offset.y - dt * 1.9) % 1;
         }
+      }
+      for (const cTex of this.trackHandles.cascadeTextures) {
+        cTex.offset.y = (cTex.offset.y + dt * 0.85) % 1;
       }
       if (this.trackHandles.waterMesh) {
         this.trackHandles.waterMesh.position.y =
