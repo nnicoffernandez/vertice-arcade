@@ -176,14 +176,22 @@ export function Racing3DGameController({
   useEffect(() => {
     const setRef = frameListenerSet.current;
     let lastSync = 0;
+    let lastKey = '';
 
     const handler = (frame: Racing3DFrameState) => {
-      const mine = frame.cars.find((c) => c.playerId === currentPlayer.id) ?? null;
       const now = performance.now();
-      if (now - lastSync >= 95) {
-        lastSync = now;
+      if (now - lastSync < 110) return;
+      lastSync = now;
+
+      const mine = frame.cars.find((c) => c.playerId === currentPlayer.id) ?? null;
+      const racers = frame.cars.length || 1;
+      const key = mine
+        ? `${mine.rank}|${mine.lap}|${mine.speedKmh}|${Math.round(mine.turboEnergy)}|${mine.driftTier}|${mine.wrongWay ? 1 : 0}|${mine.offRoad ? 1 : 0}|${mine.finished ? 1 : 0}|${racers}`
+        : `none|${racers}`;
+      if (key !== lastKey) {
+        lastKey = key;
         setMyCar(mine);
-        setTotalRacers(frame.cars.length || 1);
+        setTotalRacers(racers);
       }
     };
 

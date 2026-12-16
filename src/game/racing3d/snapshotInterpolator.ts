@@ -25,35 +25,56 @@ interface BufferedFrame {
 }
 
 const MAX_BUFFER_FRAMES = 14;
-const DEFAULT_INTERP_DELAY_MS = 50;
-const MAX_EXTRAPOLATION_SEC = 0.08;
+const DEFAULT_INTERP_DELAY_MS = 40;
+const MIN_INTERP_DELAY_MS = 36;
+const MAX_INTERP_DELAY_MS = 64;
+const MAX_EXTRAPOLATION_SEC = 0.075;
 const TELEPORT_THRESHOLD_M = 28;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function lerpAngle(a: number, b: number, t: number): number {
-  let diff = b - a;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  return a + diff * t;
+function normalizeAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
 }
 
+function lerpAngle(a: number, b: number, t: number): number {
+  return a + normalizeAngle(b - a) * t;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+export type InterpolationEvalMode = 'first_clamp' | 'interpolated' | 'extrapolated';
+
 /**
- * Interpolador con jitter buffer y splines cúbicos de Hermite por velocidad.
- * Elimina saltos, micro-pausas y retrocesos al arrancar desde 0, acelerar, frenar o sufrir jitter de red.
+ * Interpolador con jitter buffer adaptativo, PLL simétrico sin deriva, cero congelamiento al arrancar
+ * y splines cúbicos de Hermite por velocidad con extrapolación angular y cinemática continua.
  */
 export class SnapshotInterpolator3D {
   private readonly buffer: BufferedFrame[] = [];
-  private readonly interpDelayMs: number;
+  private readonly baseInterpDelayMs: number;
+  private dynamicInterpDelayMs: number;
   private matchId: string | null = null;
   private simClockOffsetMs = 0;
   private clockInitialized = false;
   private lastPushedSimMs = -1;
+  private lastPushWallMs = 0;
+  private jitterMsEma = 4;
+  private onEvalMode?: (mode: InterpolationEvalMode) => void;
 
-  constructor(interpDelayMs = DEFAULT_INTERP_DELAY_MS) {
-    this.interpDelayMs = interpDelayMs;
+  constructor(
+    interpDelayMs = DEFAULT_INTERP_DELAY_MS,
+    onEvalMode?: (mode: InterpolationEvalMode) => void,
+  ) {
+    this.baseInterpDelayMs = interpDelayMs;
+    this.dynamicInterpDelayMs = interpDelayMs;
+    this.onEvalMode = onEvalMode;
   }
 
   reset(): void {
@@ -62,6 +83,9 @@ export class SnapshotInterpolator3D {
     this.simClockOffsetMs = 0;
     this.clockInitialized = false;
     this.lastPushedSimMs = -1;
+    this.lastPushWallMs = 0;
+    this.jitterMsEma = 4;
+    this.dynamicInterpDelayMs = this.baseInterpDelayMs;
   }
 
   pushFrame(frame: Racing3DFrameState, nowMs: number): void {
@@ -71,44 +95,77 @@ export class SnapshotInterpolator3D {
     }
 
     if (frame.phase !== 'RACING') {
-      // En fases estáticas (TRACK_INTRO, COUNTDOWN, PODIUM) mantener únicamente el último estado
-      const carMap = new Map<string, Racing3DCarSnapshot>();
-      for (const c of frame.cars) carMap.set(c.playerId, c);
+      // Reutilizar primer slot en fases no-carrera para evitar allocations de Map
+      let slot = this.buffer[0];
+      if (!slot) {
+        slot = {
+          simTimeMs: frame.raceElapsedMs,
+          frame,
+          carMap: new Map<string, Racing3DCarSnapshot>(),
+        };
+      } else {
+        slot.simTimeMs = frame.raceElapsedMs;
+        slot.frame = frame;
+        slot.carMap.clear();
+      }
+      for (const c of frame.cars) slot.carMap.set(c.playerId, c);
       this.buffer.length = 0;
-      this.buffer.push({ simTimeMs: frame.raceElapsedMs, frame, carMap });
+      this.buffer.push(slot);
       this.clockInitialized = false;
       this.lastPushedSimMs = -1;
+      this.lastPushWallMs = 0;
       return;
     }
 
     const simTimeMs = frame.raceElapsedMs;
     if (simTimeMs <= this.lastPushedSimMs) {
-      // Ignorar paquetes duplicados o desordenados antiguos
       return;
     }
+
+    // Medir jitter real entre paquetes (esperado ~33.33ms) para ajustar colchón suavemente
+    if (this.lastPushWallMs > 0 && this.lastPushedSimMs >= 0) {
+      const wallGap = nowMs - this.lastPushWallMs;
+      const simGap = Math.max(1, simTimeMs - this.lastPushedSimMs);
+      const arrivalJitter = Math.abs(wallGap - simGap);
+      if (arrivalJitter < 120) {
+        this.jitterMsEma = this.jitterMsEma * 0.88 + arrivalJitter * 0.12;
+        this.dynamicInterpDelayMs = clamp(
+          this.baseInterpDelayMs + Math.max(0, this.jitterMsEma - 4) * 0.65,
+          MIN_INTERP_DELAY_MS,
+          MAX_INTERP_DELAY_MS,
+        );
+      }
+    }
     this.lastPushedSimMs = simTimeMs;
+    this.lastPushWallMs = nowMs;
 
     if (!this.clockInitialized) {
-      this.simClockOffsetMs = simTimeMs - nowMs;
+      // Si el paquete #0 (simTime === 0) recién inicia la carrera, alinear para que al llegar el paquete #1
+      // la interpolación arranque de inmediato desde 0 sin pausa inicial de 50ms.
+      if (simTimeMs <= 1) {
+        this.simClockOffsetMs = this.dynamicInterpDelayMs - nowMs;
+      } else {
+        this.simClockOffsetMs = simTimeMs - nowMs;
+      }
       this.clockInitialized = true;
+    } else if (this.buffer.length === 1 && this.buffer[0].simTimeMs <= 1 && simTimeMs > 1) {
+      // Al recibir el primer paquete con movimiento tras t=0, asegurar que renderSimMs comience en 0 exacto
+      // con 1 intervalo completo de colchón ya disponible en el buffer [0, simTimeMs].
+      this.simClockOffsetMs = this.dynamicInterpDelayMs - nowMs;
     } else {
       const predictedSim = nowMs + this.simClockOffsetMs;
       const error = simTimeMs - predictedSim;
-      if (Math.abs(error) > 260) {
-        // Resincronización limpia tras pausa de pestaña o micro-congelación extrema
+      if (Math.abs(error) > 220) {
         this.simClockOffsetMs = simTimeMs - nowMs;
-      } else if (error > 0) {
-        // El paquete llegó antes que lo predicho: ajustar piso de latencia rápido
-        this.simClockOffsetMs += error * 0.28;
-      } else {
-        // El paquete llegó tarde por jitter: absorber suavemente sin retroceder la cámara
-        this.simClockOffsetMs += error * 0.03;
+      } else if (Math.abs(error) > 2) {
+        // PLL simétrico: evita adelantar el reloj artificialmente hacia paquetes tempranos
+        const gain = Math.abs(error) > 45 ? 0.16 : 0.06;
+        this.simClockOffsetMs += error * gain;
       }
     }
 
     let entry: BufferedFrame;
     if (this.buffer.length >= MAX_BUFFER_FRAMES) {
-      // Reutilizar el slot más antiguo para evitar allocations innecesarias de Map
       entry = this.buffer.shift()!;
       entry.simTimeMs = simTimeMs;
       entry.frame = frame;
@@ -151,17 +208,16 @@ export class SnapshotInterpolator3D {
       return true;
     }
 
-    const renderSimMs = nowMs + this.simClockOffsetMs - this.interpDelayMs;
+    const renderSimMs = nowMs + this.simClockOffsetMs - this.dynamicInterpDelayMs;
 
-    // Antes del primer frame del buffer
     const first = this.buffer[0];
     if (renderSimMs <= first.simTimeMs) {
       const firstCar = first.carMap.get(playerId) ?? latestCar;
       this.assignExact(firstCar, out);
+      this.onEvalMode?.('first_clamp');
       return true;
     }
 
-    // Buscar par [A, B] que encierre renderSimMs
     if (renderSimMs <= latest.simTimeMs) {
       for (let i = len - 2; i >= 0; i -= 1) {
         const a = this.buffer[i];
@@ -173,47 +229,54 @@ export class SnapshotInterpolator3D {
             this.assignExact(carB ?? latestCar, out);
             return true;
           }
-          const spanMs = Math.max(1, b.simTimeMs - a.simTimeMs);
+          const spanMs = Math.max(0.5, b.simTimeMs - a.simTimeMs);
           const u = (renderSimMs - a.simTimeMs) / spanMs;
           this.interpolatePair(carA, carB, u, spanMs / 1000, out);
+          this.onEvalMode?.('interpolated');
           return true;
         }
       }
     }
 
-    // Caso de retardo transitorio de red (renderSimMs > latest.simTimeMs):
-    // Extrapolación cinemática suavizada y acotada para evitar retrocesos bruscos al llegar el siguiente paquete
-    const extraSec = Math.min(MAX_EXTRAPOLATION_SEC, Math.max(0, (renderSimMs - latest.simTimeMs) / 1000));
+    // Retardo transitorio de red: extrapolación cinemática continua sin pérdida artificial de velocidad
+    const extraSec = Math.min(
+      MAX_EXTRAPOLATION_SEC,
+      Math.max(0, (renderSimMs - latest.simTimeMs) / 1000),
+    );
     const prev = this.buffer[len - 2];
     const prevCar = prev.carMap.get(playerId);
-    const dtPrev = Math.max(0.01, (latest.simTimeMs - prev.simTimeMs) / 1000);
+    const dtPrev = Math.max(0.016, (latest.simTimeMs - prev.simTimeMs) / 1000);
 
     let ax = 0;
     let ay = 0;
     let az = 0;
-    if (prevCar) {
-      ax = (latestCar.vx - prevCar.vx) / dtPrev;
-      ay = (latestCar.vy - prevCar.vy) / dtPrev;
-      az = (latestCar.vz - prevCar.vz) / dtPrev;
+    let yawRate = 0;
+    let wheelRate = 0;
+    if (prevCar && Math.hypot(latestCar.x - prevCar.x, latestCar.z - prevCar.z) <= TELEPORT_THRESHOLD_M) {
+      // Acotar aceleración extrapolada para que un frenazo/re-aceleración brusca no genere sobre-impulso
+      ax = clamp((latestCar.vx - prevCar.vx) / dtPrev, -26, 26);
+      ay = clamp((latestCar.vy - prevCar.vy) / dtPrev, -24, 24);
+      az = clamp((latestCar.vz - prevCar.vz) / dtPrev, -26, 26);
+      yawRate = clamp(normalizeAngle(latestCar.yaw - prevCar.yaw) / dtPrev, -3.5, 3.5);
+      wheelRate = normalizeAngle(latestCar.wheelSpin - prevCar.wheelSpin) / dtPrev;
     }
 
-    // Factor de amortiguación suave al extrapolar para absorber sin sobresaltos
-    const damp = 0.85;
     out.snap = latestCar;
-    out.x = latestCar.x + (latestCar.vx + 0.5 * ax * extraSec) * extraSec * damp;
-    out.y = latestCar.y + (latestCar.vy + 0.5 * ay * extraSec) * extraSec * 0.5;
-    out.z = latestCar.z + (latestCar.vz + 0.5 * az * extraSec) * extraSec * damp;
-    out.vx = latestCar.vx + ax * extraSec * damp;
-    out.vy = latestCar.vy + ay * extraSec * 0.5;
-    out.vz = latestCar.vz + az * extraSec * damp;
-    out.yaw = latestCar.yaw;
+    out.x = latestCar.x + (latestCar.vx + 0.5 * ax * extraSec) * extraSec;
+    out.y = latestCar.y + (latestCar.vy + 0.5 * ay * extraSec) * extraSec * 0.7;
+    out.z = latestCar.z + (latestCar.vz + 0.5 * az * extraSec) * extraSec;
+    out.vx = latestCar.vx + ax * extraSec;
+    out.vy = latestCar.vy + ay * extraSec * 0.7;
+    out.vz = latestCar.vz + az * extraSec;
+    out.yaw = normalizeAngle(latestCar.yaw + yawRate * extraSec * 0.85);
     out.pitch = latestCar.pitch;
     out.roll = latestCar.roll;
     out.steerAngle = latestCar.steerAngle;
-    out.wheelSpin = latestCar.wheelSpin;
+    out.wheelSpin = latestCar.wheelSpin + wheelRate * extraSec;
     out.suspOffset = latestCar.suspOffset;
     out.driftSlipAngle = latestCar.driftSlipAngle;
     out.speed = Math.hypot(out.vx, out.vz);
+    this.onEvalMode?.('extrapolated');
     return true;
   }
 
@@ -244,7 +307,6 @@ export class SnapshotInterpolator3D {
   ): void {
     out.snap = u >= 0.5 ? b : a;
 
-    // Si hubo recuperación/teletransporte, saltar directo al punto de destino
     if (Math.hypot(b.x - a.x, b.z - a.z) > TELEPORT_THRESHOLD_M) {
       this.assignExact(b, out);
       return;
@@ -261,7 +323,6 @@ export class SnapshotInterpolator3D {
     const hy = h00 * a.y + h10 * (a.vy * dtSec) + h01 * b.y + h11 * (b.vy * dtSec);
     const hz = h00 * a.z + h10 * (a.vz * dtSec) + h01 * b.z + h11 * (b.vz * dtSec);
 
-    // Si hay choque violento con cambio brusco de velocidad, mezclar linealmente para evitar oscilación
     const dv = Math.hypot(b.vx - a.vx, b.vz - a.vz);
     if (dv > 22) {
       const linBlend = Math.min(0.65, (dv - 22) / 28);

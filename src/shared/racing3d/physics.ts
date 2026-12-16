@@ -799,6 +799,8 @@ export function updateCheckpointsAndLaps3D(
   recomputeRanks3D(cars, track);
 }
 
+const _rankSortScratch: CarPhysicsEntity[] = [];
+
 export function recomputeRanks3D(
   cars: CarPhysicsEntity[],
   track: Racing3DTrackDefinition,
@@ -830,10 +832,14 @@ export function recomputeRanks3D(
     car.raceProgress = car.lap * 1000 + car.checkpointsPassedInLap * 100 + frac * 95;
   }
 
-  const sorted = [...cars].sort((a, b) => b.raceProgress - a.raceProgress);
-  sorted.forEach((car, idx) => {
-    car.rank = idx + 1;
-  });
+  _rankSortScratch.length = 0;
+  for (let i = 0; i < cars.length; i += 1) {
+    _rankSortScratch.push(cars[i]);
+  }
+  _rankSortScratch.sort((a, b) => b.raceProgress - a.raceProgress);
+  for (let idx = 0; idx < _rankSortScratch.length; idx += 1) {
+    _rankSortScratch[idx].rank = idx + 1;
+  }
 }
 
 function segmentCrossesGate3D(

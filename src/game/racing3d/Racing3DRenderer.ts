@@ -12,7 +12,16 @@ import type {
   Racing3DMatchPhase,
   Racing3DTrackId,
 } from '../../shared/racing3d/types.ts';
-import { buildRealisticCarMesh, type CarVisualHandles } from './carBuilder.ts';
+import {
+  buildRealisticCarMesh,
+  getDriftTierMaterial,
+  type CarVisualHandles,
+} from './carBuilder.ts';
+import {
+  isRacing3DPerfHudEnabled,
+  Racing3DPerfMonitor,
+  type Racing3DPerfSnapshot,
+} from './perfMonitor.ts';
 import {
   SnapshotInterpolator3D,
   type InterpolatedCarPose,
@@ -88,7 +97,10 @@ export class Racing3DRenderer {
   private readonly cars = new Map<string, CarRenderState>();
   private orderedPlayerIds: string[] = [];
 
-  private readonly interpolator = new SnapshotInterpolator3D(50);
+  private readonly perfMonitor = new Racing3DPerfMonitor(isRacing3DPerfHudEnabled());
+  private readonly interpolator = new SnapshotInterpolator3D(40, (mode) =>
+    this.perfMonitor.recordInterpolationMode(mode),
+  );
   private readonly poseScratch: InterpolatedCarPose = {
     snap: null as unknown as Racing3DCarSnapshot,
     x: 0,
@@ -115,6 +127,10 @@ export class Racing3DRenderer {
   private lastRafMs = performance.now();
   private disposed = false;
   private contextLost = false;
+  private frameCounter = 0;
+  private lastShadowSize = 1024;
+  private lastShadowCx = 1e9;
+  private lastShadowCz = 1e9;
 
   // Pool instanciado único de humo/chispas/polvo (160 partículas totales = 1 draw call)
   private readonly maxParticles = 160;
@@ -148,8 +164,9 @@ export class Racing3DRenderer {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.info.autoReset = false;
 
-    // Detectar renderizador por software (headless / VM) para ajustar carga sin sacrificar fluidez
+    // Detectar renderizador por software (SwiftShader / llvmpipe) sin penalizar drivers hardware Mesa en Linux
     let softwareGl = false;
     try {
       const gl = this.renderer.getContext();
@@ -157,7 +174,7 @@ export class Racing3DRenderer {
       const gpuName = debugInfo
         ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL))
         : String(gl.getParameter(gl.RENDERER));
-      softwareGl = /SwiftShader|llvmpipe|Software|Mesa/i.test(gpuName);
+      softwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpuName);
     } catch {
       softwareGl = false;
     }
@@ -272,13 +289,21 @@ export class Racing3DRenderer {
   }
 
   pushFrame(frame: Racing3DFrameState): void {
-    this.interpolator.pushFrame(frame, performance.now());
+    const t0 = performance.now();
+    this.interpolator.pushFrame(frame, t0);
     this.phase = frame.phase;
     this.syncCarsWithSnapshots(frame.cars);
+    if (this.perfMonitor.enabled) {
+      this.perfMonitor.recordPushFrame(performance.now() - t0, t0);
+    }
   }
 
   getAverageFps(): number {
     return Math.round(this.fpsAvg);
+  }
+
+  getPerfSnapshot(): Racing3DPerfSnapshot {
+    return this.perfMonitor.getSnapshot();
   }
 
   private precompileShaders(): void {
@@ -286,9 +311,11 @@ export class Racing3DRenderer {
     this.shadersDirty = false;
     if (this.isSoftwareGl) return;
 
-    // Activar temporalmente llamas de turbo y brillos de derrape para precompilar todos los shaders antes de largar
+    // Activar temporalmente llamas de turbo y brillos de derrape para precompilar todos los programas GPU
     const prevStates: Array<{ flame: boolean; glowL: boolean; glowR: boolean }> = [];
+    let firstCarCam: THREE.PerspectiveCamera | null = null;
     for (const car of this.cars.values()) {
+      if (!firstCarCam) firstCarCam = car.camera;
       prevStates.push({
         flame: car.handles.boostFlameGroup.visible,
         glowL: car.handles.driftGlowLeft.visible,
@@ -300,7 +327,14 @@ export class Racing3DRenderer {
     }
 
     try {
-      this.renderer.compile(this.scene, this.overviewCamera);
+      const targetCam = firstCarCam ?? this.overviewCamera;
+      this.renderer.compile(this.scene, targetCam);
+      if (firstCarCam) {
+        this.renderer.compile(this.scene, this.overviewCamera);
+      }
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     } catch {
       // Ignorar si el contexto WebGL aún está inicializando
     }
@@ -350,11 +384,12 @@ export class Racing3DRenderer {
 
     let targetPixelRatio = 1;
     if (this.isSoftwareGl) {
-      targetPixelRatio = 0.78;
+      targetPixelRatio = 0.75;
     } else if (this.quality === 'alto') {
-      targetPixelRatio = playerCount > 4 ? Math.min(dpr, 1.25) : Math.min(dpr, 1.75);
+      targetPixelRatio =
+        playerCount >= 5 ? Math.min(dpr, 1.0) : playerCount >= 3 ? Math.min(dpr, 1.25) : Math.min(dpr, 1.5);
     } else if (this.quality === 'medio') {
-      targetPixelRatio = playerCount > 4 ? 1.0 : Math.min(dpr, 1.25);
+      targetPixelRatio = playerCount >= 3 ? 1.0 : Math.min(dpr, 1.25);
     } else {
       targetPixelRatio = 0.85;
     }
@@ -366,6 +401,22 @@ export class Racing3DRenderer {
 
     this.renderer.shadowMap.enabled = allowShadows;
     this.sunLight.castShadow = allowShadows;
+
+    const desiredShadowSize = playerCount > 2 ? 768 : 1024;
+    if (desiredShadowSize !== this.lastShadowSize) {
+      this.lastShadowSize = desiredShadowSize;
+      this.sunLight.shadow.mapSize.set(desiredShadowSize, desiredShadowSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.lastShadowCx = 1e9;
+    this.lastShadowCz = 1e9;
+
+    this.perfMonitor.setRendererContextInfo({
+      softwareGl: this.isSoftwareGl,
+      pixelRatio: targetPixelRatio,
+      playerCount,
+    });
 
     this.renderer.setPixelRatio(targetPixelRatio);
     this.renderer.setSize(this.width, this.height, false);
@@ -450,26 +501,89 @@ export class Racing3DRenderer {
     if (anyCarRebuilt) {
       this.shadersDirty = true;
     }
-    if (this.shadersDirty && this.cars.size > 0) {
-      this.precompileShaders();
-    }
   }
 
   private startLoop(): void {
-    const tick = (nowMs: number) => {
+    const rawGl = this.renderer.getContext();
+    const gl2 =
+      this.isSoftwareGl &&
+      typeof WebGL2RenderingContext !== 'undefined' &&
+      rawGl instanceof WebGL2RenderingContext
+        ? rawGl
+        : null;
+
+    const scheduleNextAfterSoftwareFence = (onReady: FrameRequestCallback) => {
+      if (!gl2) {
+        this.rafId = requestAnimationFrame(onReady);
+        return;
+      }
+      const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (!sync) {
+        this.rafId = requestAnimationFrame(onReady);
+        return;
+      }
+      gl2.flush();
+      const poll = () => {
+        if (this.disposed) {
+          gl2.deleteSync(sync);
+          return;
+        }
+        const status = gl2.clientWaitSync(sync, 0, 0);
+        if (status === gl2.TIMEOUT_EXPIRED) {
+          this.rafId = requestAnimationFrame(poll);
+        } else {
+          gl2.deleteSync(sync);
+          this.rafId = requestAnimationFrame(onReady);
+        }
+      };
+      this.rafId = requestAnimationFrame(poll);
+    };
+
+    const tick = (rafTimestampMs: number) => {
       if (this.disposed) return;
-      const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastRafMs) / 1000));
+      // Unificar base temporal con performance.now() utilizado en pushFrame()
+      const nowMs = performance.now();
+      const frameIntervalMs = Math.max(0.1, nowMs - this.lastRafMs);
+      const dt = Math.min(0.05, Math.max(0.001, frameIntervalMs / 1000));
       this.lastRafMs = nowMs;
 
-      const instantFps = 1 / dt;
+      const instantFps = 1000 / frameIntervalMs;
       this.fpsAvg = this.fpsAvg * 0.92 + instantFps * 0.08;
+      this.frameCounter += 1;
 
       if (!this.contextLost) {
+        if (this.shadersDirty && this.cars.size > 0) {
+          this.precompileShaders();
+        }
+        const tUpdate0 = performance.now();
         this.updateScene(nowMs, dt);
-        this.renderScene(nowMs);
+        const tUpdate1 = performance.now();
+        this.renderScene(nowMs || rafTimestampMs);
+        const tRender1 = performance.now();
+
+        if (this.perfMonitor.enabled) {
+          this.perfMonitor.recordFrame({
+            frameIntervalMs,
+            updateMs: tUpdate1 - tUpdate0,
+            renderMs: tRender1 - tUpdate1,
+            drawCalls: this.renderer.info.render.calls,
+            triangles: this.renderer.info.render.triangles,
+            geometries: this.renderer.info.memory.geometries,
+            textures: this.renderer.info.memory.textures,
+            programs: this.renderer.info.programs?.length ?? 0,
+          });
+          if (this.frameCounter % 15 === 0 && typeof window !== 'undefined') {
+            (window as unknown as { __RACING3D_PERF__?: Racing3DPerfSnapshot }).__RACING3D_PERF__ =
+              this.perfMonitor.getSnapshot();
+          }
+        }
       }
 
-      this.rafId = requestAnimationFrame(tick);
+      if (gl2) {
+        scheduleNextAfterSoftwareFence(tick);
+      } else {
+        this.rafId = requestAnimationFrame(tick);
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -548,14 +662,17 @@ export class Racing3DRenderer {
           h.boostFlameGroup.scale.set(1, 1, snap.turboActive ? 1.25 * flicker : 0.9 * flicker);
         }
 
-        // Chispas / brillo de nivel de derrape
+        // Chispas / brillo de nivel de derrape mediante materiales precompilados compartidos
         const showDriftGlow = snap.drifting && snap.driftTier > 0;
         h.driftGlowLeft.visible = showDriftGlow;
         h.driftGlowRight.visible = showDriftGlow;
         if (showDriftGlow) {
-          const tierColor =
-            snap.driftTier === 3 ? 0xd946ef : snap.driftTier === 2 ? 0xf97316 : 0x38bdf8;
-          (h.driftGlowLeft.material as THREE.MeshBasicMaterial).color.setHex(tierColor);
+          const tier = snap.driftTier >= 3 ? 3 : snap.driftTier === 2 ? 2 : 1;
+          const tierMat = getDriftTierMaterial(tier);
+          if (h.driftGlowLeft.material !== tierMat) {
+            h.driftGlowLeft.material = tierMat;
+            h.driftGlowRight.material = tierMat;
+          }
           const pulse = 0.8 + Math.sin(nowMs * 0.04) * 0.35;
           h.driftGlowLeft.scale.setScalar(pulse);
           h.driftGlowRight.scale.setScalar(pulse);
@@ -605,13 +722,20 @@ export class Racing3DRenderer {
         this.updateChaseCamera(renderCar, pose, dt, nowMs);
       }
 
-      // Seguir al pelotón con el frustum de sombra sin asignaciones
+      // Actualizar frustum de sombra solo cuando el pelotón se desplaza > 2.5m (evita trabajo redundante)
       if (this.sunLight.castShadow && activeCount > 0) {
         const cx = sumX / activeCount;
         const cy = sumY / activeCount;
         const cz = sumZ / activeCount;
-        this.sunLight.position.set(cx + 140, cy + 210, cz + 110);
-        this.sunLight.target.position.set(cx, cy, cz);
+        const movedSq = (cx - this.lastShadowCx) ** 2 + (cz - this.lastShadowCz) ** 2;
+        const frameStride = activeCount > 4 || this.quality === 'medio' ? 2 : 1;
+        if (this.lastShadowCx > 1e8 || (movedSq > 6.25 && this.frameCounter % frameStride === 0)) {
+          this.lastShadowCx = cx;
+          this.lastShadowCz = cz;
+          this.sunLight.position.set(cx + 140, cy + 210, cz + 110);
+          this.sunLight.target.position.set(cx, cy, cz);
+          this.renderer.shadowMap.needsUpdate = true;
+        }
       }
     }
 
@@ -746,11 +870,7 @@ export class Racing3DRenderer {
   private renderScene(nowMs: number): void {
     const w = this.width;
     const h = this.height;
-
-    if (this.renderer.shadowMap.enabled) {
-      // Actualizar mapa de sombras una sola vez por frame (en vez de N veces por viewport)
-      this.renderer.shadowMap.needsUpdate = true;
-    }
+    this.renderer.info.reset();
 
     if (this.phase === 'TRACK_INTRO' || this.orderedPlayerIds.length === 0) {
       // Toma panorámica aérea recorriendo el arco de salida y la grilla

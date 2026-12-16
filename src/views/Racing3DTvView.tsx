@@ -17,6 +17,10 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { TrackMinimap3D } from '../components/racing3d/TrackMinimap3D.tsx';
 import { GaragePreview3D } from '../game/racing3d/GaragePreview3D.tsx';
 import { MultiplayerShowroom3D } from '../game/racing3d/MultiplayerShowroom3D.tsx';
+import {
+  isRacing3DPerfHudEnabled,
+  type Racing3DPerfSnapshot,
+} from '../game/racing3d/perfMonitor.ts';
 import { Racing3DRenderer } from '../game/racing3d/Racing3DRenderer.ts';
 import { computeSplitScreenGrid } from '../game/racing3d/splitScreenLayout.ts';
 import { prewarmSharedRacingTextures } from '../game/racing3d/textures.ts';
@@ -161,6 +165,23 @@ const SplitScreenCarHud = memo(function SplitScreenCarHud({
       </div>
     </div>
   );
+}, (prev, next) => {
+  return (
+    prev.totalLaps === next.totalLaps &&
+    prev.compactHud === next.compactHud &&
+    prev.style === next.style &&
+    prev.car.rank === next.car.rank &&
+    prev.car.lap === next.car.lap &&
+    prev.car.speedKmh === next.car.speedKmh &&
+    prev.car.turboActive === next.car.turboActive &&
+    Math.round(prev.car.turboEnergy) === Math.round(next.car.turboEnergy) &&
+    prev.car.drifting === next.car.drifting &&
+    prev.car.driftTier === next.car.driftTier &&
+    prev.car.wrongWay === next.car.wrongWay &&
+    prev.car.finished === next.car.finished &&
+    prev.car.nickname === next.car.nickname &&
+    prev.car.colorHex === next.car.colorHex
+  );
 });
 
 export function Racing3DTvView({
@@ -184,6 +205,8 @@ export function Racing3DTvView({
   const [hudFrame, setHudFrame] = useState<Racing3DFrameState | null>(latestFrameRef.current);
   const [nowMs, setNowMs] = useState(Date.now());
   const [careerBoard, setCareerBoard] = useState(() => getAllRacing3dStats());
+  const perfHudEnabled = useMemo(() => isRacing3DPerfHudEnabled(), []);
+  const [perfSnap, setPerfSnap] = useState<Racing3DPerfSnapshot | null>(null);
 
   const rendererHostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<Racing3DRenderer | null>(null);
@@ -326,10 +349,25 @@ export function Racing3DTvView({
     rendererRef.current?.setPhase(racing3d.phase);
   }, [racing3d.phase]);
 
-  // Suscripción a frames a 30 Hz del servidor
+  // Actualizar diagnóstico de rendimiento solo si el usuario activó ?perf=1
+  useEffect(() => {
+    if (!perfHudEnabled || !is3dTrackActive) {
+      setPerfSnap(null);
+      return;
+    }
+    const timer = setInterval(() => {
+      if (rendererRef.current) {
+        setPerfSnap(rendererRef.current.getPerfSnapshot());
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [perfHudEnabled, is3dTrackActive]);
+
+  // Suscripción a frames a 30 Hz del servidor (desacoplada del loop 60+ fps de Three.js)
   useEffect(() => {
     const listeners = frameListenerSet.current;
     let lastHudSync = 0;
+    let lastAudioSync = 0;
 
     const handleFrame = (frame: Racing3DFrameState) => {
       rendererRef.current?.pushFrame(frame);
@@ -350,7 +388,8 @@ export function Racing3DTvView({
         }
       }
 
-      if (frame.phase === 'RACING' && frame.cars.length > 0) {
+      if (frame.phase === 'RACING' && frame.cars.length > 0 && now - lastAudioSync >= 95) {
+        lastAudioSync = now;
         const leader = frame.cars.find((c) => c.rank === 1) ?? frame.cars[0];
         const avgRatio =
           frame.cars.reduce((acc, c) => acc + Math.min(1, c.speed / 65), 0) / frame.cars.length;
@@ -378,6 +417,22 @@ export function Racing3DTvView({
       racing3d.setups.find((s) => s.playerId === focusedSetupId) ?? racing3d.setups[0]
     );
   }, [racing3d.setups, focusedSetupId]);
+
+  const splitGrid = useMemo(
+    () => computeSplitScreenGrid(Math.max(1, hudFrame?.cars.length ?? 1)),
+    [hudFrame?.cars.length],
+  );
+
+  const splitSlotStyles = useMemo(
+    () =>
+      splitGrid.slots.map((slot) => ({
+        left: `${slot.leftNorm * 100}%`,
+        top: `${slot.topNorm * 100}%`,
+        width: `${slot.widthNorm * 100}%`,
+        height: `${slot.heightNorm * 100}%`,
+      })),
+    [splitGrid],
+  );
 
   const toggleMute = () => {
     racing3dAudio.unlock();
@@ -854,7 +909,7 @@ export function Racing3DTvView({
   // VISTA 3: CARRERA 3D EN PANTALLA DIVIDIDA REAL (1 A 8 CÁMARAS INDEPENDIENTES)
   // ============================================================================
   const cars = hudFrame?.cars ?? [];
-  const grid = computeSplitScreenGrid(Math.max(1, cars.length));
+  const grid = splitGrid;
 
   let countdownDisplay: string | null = null;
   if (racing3d.phase === 'COUNTDOWN' && racing3d.phaseEndsAt) {
@@ -939,13 +994,8 @@ export function Racing3DTvView({
 
         {/* Superposición HUD exacta por cada sector de pantalla dividida */}
         {racing3d.phase !== 'TRACK_INTRO' &&
-          grid.slots.map((slot) => {
-            const style = {
-              left: `${slot.leftNorm * 100}%`,
-              top: `${slot.topNorm * 100}%`,
-              width: `${slot.widthNorm * 100}%`,
-              height: `${slot.heightNorm * 100}%`,
-            };
+          grid.slots.map((slot, idx) => {
+            const style = splitSlotStyles[idx];
 
             // Casillero auxiliar para 3, 5 o 7 jugadores: Minimapa + Tabla en vivo
             if (slot.playerIndex === null) {
@@ -1002,6 +1052,25 @@ export function Racing3DTvView({
         {racing3d.phase === 'RACING' && cars.length === 1 && (
           <div className="absolute top-3 right-3 w-44 p-2 rounded-2xl bg-black/65 border border-white/15 pointer-events-none">
             <TrackMinimap3D trackId={racing3d.config.trackId} cars={cars} compact />
+          </div>
+        )}
+
+        {/* Panel de telemetría de rendimiento únicamente en modo diagnóstico (?perf=1) */}
+        {perfHudEnabled && perfSnap && perfSnap.framesRecorded > 0 && (
+          <div className="absolute bottom-3 left-3 z-30 pointer-events-none bg-black/80 border border-cyan-400/40 rounded-lg px-2.5 py-1.5 font-mono text-[10px] leading-tight text-slate-200">
+            <div className="text-cyan-300 font-bold">
+              {perfSnap.avgFps} FPS (1% {perfSnap.low1PercentFps} / min {perfSnap.minFps}) ·{' '}
+              {perfSnap.avgFrameMs}ms (p95 {perfSnap.p95FrameMs} / max {perfSnap.maxFrameMs})
+            </div>
+            <div>
+              calls {perfSnap.drawCalls} · tris {(perfSnap.triangles / 1000).toFixed(1)}k · geom{' '}
+              {perfSnap.geometries} · prog {perfSnap.programs} · dpr {perfSnap.pixelRatio}
+            </div>
+            <div>
+              spikes &gt;20ms:{perfSnap.spikesOver20ms} &gt;33ms:{perfSnap.spikesOver33ms} · pkt{' '}
+              {perfSnap.avgPacketGapMs}ms (max {perfSnap.maxPacketGapMs}) · extrap{' '}
+              {perfSnap.extrapolationHits}
+            </div>
           </div>
         )}
 

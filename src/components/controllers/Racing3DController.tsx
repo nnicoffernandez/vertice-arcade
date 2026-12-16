@@ -87,14 +87,14 @@ export function Racing3DController({
     return () => window.removeEventListener('resize', checkOrientation);
   }, []);
 
-  // Latido de entrada continuo mientras se mantiene acelerador/dirección/turbo
+  // Latido de mantenimiento de baja frecuencia (todos los cambios de mando se envían en 0ms)
   useEffect(() => {
     const interval = setInterval(() => {
       const s = stateRef.current;
       if (s.throttle || s.brake || s.drift || s.turbo || Math.abs(s.steer) > 0.01) {
         emitInput(false);
       }
-    }, 65);
+    }, 220);
     return () => clearInterval(interval);
   }, [emitInput]);
 

@@ -50,7 +50,7 @@ const PHYSICS_HZ = 60;
 const PHYSICS_DT = 1 / PHYSICS_HZ;
 const PHYSICS_STEP_MS = 1000 / PHYSICS_HZ;
 const SNAPSHOT_EVERY_SUBSTEPS = 2; // 30 Hz exact simulation cadence
-const LOOP_POLL_MS = 15;
+const MAX_CATCHUP_SUBSTEPS = 4;
 
 export interface Racing3dTimingOptions {
   trackIntroMs?: number;
@@ -101,15 +101,15 @@ export class Racing3dMatchEngine {
 
   private setups = new Map<string, InternalSetup>();
   private cars: CarPhysicsEntity[] = [];
+  private carByPlayerId = new Map<string, CarPhysicsEntity>();
   private standings: Racing3DStandingRow[] = [];
   private recentEvents: Racing3DEventNotice[] = [];
   private lastInputSeq = new Map<string, number>();
 
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
-  private simInterval: ReturnType<typeof setInterval> | null = null;
+  private simTimer: ReturnType<typeof setTimeout> | null = null;
   private finishGraceTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastSimNowMs = 0;
-  private simAccumulatorMs = 0;
+  private simStartPerfMs = 0;
   private physicsSubstepCount = 0;
   private disposed = false;
 
@@ -373,6 +373,10 @@ export class Racing3dMatchEngine {
         track,
       }),
     );
+    this.carByPlayerId.clear();
+    for (const car of this.cars) {
+      this.carByPlayerId.set(car.playerId, car);
+    }
 
     this.phase = 'TRACK_INTRO';
     this.phaseStartedAt = Date.now();
@@ -398,6 +402,7 @@ export class Racing3dMatchEngine {
     this.raceElapsedMs = 0;
     this.finishGraceEndsAt = null;
     this.cars = [];
+    this.carByPlayerId.clear();
     this.standings = [];
     this.recentEvents = [];
     this.lastInputSeq.clear();
@@ -415,7 +420,7 @@ export class Racing3dMatchEngine {
 
   receiveInput(playerId: string, raw: Racing3DInputPayload): boolean {
     if (!raw || typeof raw !== 'object') return false;
-    const car = this.cars.find((c) => c.playerId === playerId);
+    const car = this.carByPlayerId.get(playerId);
     if (!car) return false;
 
     const seq = typeof raw.seq === 'number' && Number.isFinite(raw.seq) ? raw.seq : 0;
@@ -489,7 +494,7 @@ export class Racing3dMatchEngine {
       phase: this.phase,
       tick: this.tickCount,
       serverNow: Date.now(),
-      raceElapsedMs: Math.round(this.raceElapsedMs),
+      raceElapsedMs: Math.round(this.raceElapsedMs * 100) / 100,
       finishGraceEndsAt: this.finishGraceEndsAt,
       cars: this.cars.map((c) => toCarSnapshot(c, this.raceElapsedMs)),
       recentEvents: this.recentEvents,
@@ -519,9 +524,8 @@ export class Racing3dMatchEngine {
     this.phaseStartedAt = Date.now();
     this.phaseEndsAt = null;
     this.raceElapsedMs = 0;
-    this.simAccumulatorMs = 0;
     this.physicsSubstepCount = 0;
-    this.lastSimNowMs = performance.now();
+    this.simStartPerfMs = performance.now();
 
     for (const car of this.cars) {
       car.lapStartedAtMs = 0;
@@ -531,26 +535,35 @@ export class Racing3dMatchEngine {
     this.emitFrame();
 
     const track = getRacing3DTrackById(this.config.trackId);
-    this.simInterval = setInterval(() => {
+
+    const runStepCycle = () => {
       if (this.disposed || this.phase !== 'RACING') return;
       const now = performance.now();
-      const deltaMs = Math.min(100, Math.max(0, now - this.lastSimNowMs));
-      this.lastSimNowMs = now;
-      this.simAccumulatorMs += deltaMs;
+      const targetSteps = Math.floor((now - this.simStartPerfMs) / PHYSICS_STEP_MS);
+      let behind = targetSteps - this.physicsSubstepCount;
 
-      let stepped = false;
-      while (this.simAccumulatorMs >= PHYSICS_STEP_MS) {
-        this.simAccumulatorMs -= PHYSICS_STEP_MS;
+      if (behind > MAX_CATCHUP_SUBSTEPS) {
+        // Rebasear reloj tras pausa extrema para evitar espiral de catch-up
+        this.simStartPerfMs = now - (this.physicsSubstepCount + MAX_CATCHUP_SUBSTEPS) * PHYSICS_STEP_MS;
+        behind = MAX_CATCHUP_SUBSTEPS;
+      }
+
+      for (let i = 0; i < behind; i += 1) {
         this.stepSimulation(track);
         this.physicsSubstepCount += 1;
-        stepped = true;
         if (this.physicsSubstepCount % SNAPSHOT_EVERY_SUBSTEPS === 0) {
           this.tickCount += 1;
           this.emitFrame();
         }
+        if (this.disposed || this.phase !== 'RACING') return;
       }
-      void stepped;
-    }, LOOP_POLL_MS);
+
+      const nextStepTargetMs = this.simStartPerfMs + (this.physicsSubstepCount + 1) * PHYSICS_STEP_MS;
+      const delayMs = Math.max(1, Math.min(18, Math.round(nextStepTargetMs - performance.now())));
+      this.simTimer = setTimeout(runStepCycle, delayMs);
+    };
+
+    this.simTimer = setTimeout(runStepCycle, Math.round(PHYSICS_STEP_MS));
   }
 
   private stepSimulation(track: Racing3DTrackDefinition): void {
@@ -685,9 +698,9 @@ export class Racing3dMatchEngine {
       clearTimeout(this.phaseTimer);
       this.phaseTimer = null;
     }
-    if (this.simInterval) {
-      clearInterval(this.simInterval);
-      this.simInterval = null;
+    if (this.simTimer) {
+      clearTimeout(this.simTimer);
+      this.simTimer = null;
     }
     if (this.finishGraceTimer) {
       clearTimeout(this.finishGraceTimer);
