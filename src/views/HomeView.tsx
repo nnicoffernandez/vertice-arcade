@@ -1,4 +1,4 @@
-import { ArrowRight, Gamepad2, Monitor, QrCode, Smartphone, Users } from 'lucide-react';
+import { ArrowRight, Gamepad2, Monitor, QrCode, Smartphone, Trophy, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { TopBar } from '../components/TopBar.tsx';
 import { useSocketStatus } from '../services/socket.ts';
@@ -6,6 +6,7 @@ import { getGameCatalog } from '../shared/gameRegistry.ts';
 
 interface HomeViewProps {
   onCreateRoom: () => void;
+  onCreateTournamentRoom?: () => void;
   onOpenJoin: (prefillCode?: string) => void;
   onOpenMultiTestLab?: () => void;
   isCreatingRoom: boolean;
@@ -14,6 +15,7 @@ interface HomeViewProps {
 
 export function HomeView({
   onCreateRoom,
+  onCreateTournamentRoom,
   onOpenJoin,
   onOpenMultiTestLab,
   isCreatingRoom,
@@ -92,6 +94,18 @@ export function HomeView({
                   <Smartphone className="h-4 w-4 text-slate-300" />
                   <span>Unirse como jugador</span>
                 </button>
+
+                {onCreateTournamentRoom && (
+                  <button
+                    type="button"
+                    onClick={onCreateTournamentRoom}
+                    disabled={isCreatingRoom || socketStatus !== 'connected'}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/12 px-5 py-3 text-sm font-semibold text-amber-300 hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trophy className="h-4 w-4" />
+                    <span>Torneos</span>
+                  </button>
+                )}
               </div>
 
               <form
@@ -184,8 +198,7 @@ export function HomeView({
                 </div>
 
                 <div className="mt-8 border-t border-white/10 pt-5 text-xs text-slate-400">
-                  Etapa 1 activa · Validación de salas online, códigos QR, lobby y conexión real de
-                  dispositivos.
+                  Modos disponibles: partidas rápidas individuales y <strong className="text-amber-300 font-semibold">Torneos multijuego</strong> en la misma sala.
                 </div>
               </div>
             </div>

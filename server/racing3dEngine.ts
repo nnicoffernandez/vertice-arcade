@@ -52,7 +52,7 @@ const SIM_HZ = 30;
 const SIM_SUBSTEPS = 3;
 const SIM_DT = 1 / SIM_HZ;
 const SUBSTEP_DT = SIM_DT / SIM_SUBSTEPS;
-const SIM_INTERVAL_MS = Math.round(1000 / SIM_HZ);
+const SIM_TICK_MS = 1000 / SIM_HZ;
 
 export interface Racing3dTimingOptions {
   trackIntroMs?: number;
@@ -108,7 +108,8 @@ export class Racing3dMatchEngine {
   private lastInputSeq = new Map<string, number>();
 
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
-  private simInterval: ReturnType<typeof setInterval> | null = null;
+  private simTimer: ReturnType<typeof setTimeout> | null = null;
+  private simClockStartPerfMs = 0;
   private finishGraceTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
 
@@ -487,6 +488,7 @@ export class Racing3dMatchEngine {
       matchId: this.matchId,
       phase: this.phase,
       tick: this.tickCount,
+      simTimeMs: Number(this.raceElapsedMs.toFixed(3)),
       serverNow: Date.now(),
       raceElapsedMs: Math.round(this.raceElapsedMs),
       finishGraceEndsAt: this.finishGraceEndsAt,
@@ -517,7 +519,9 @@ export class Racing3dMatchEngine {
     this.phase = 'RACING';
     this.phaseStartedAt = Date.now();
     this.phaseEndsAt = null;
+    this.tickCount = 0;
     this.raceElapsedMs = 0;
+    this.simClockStartPerfMs = performance.now();
 
     for (const car of this.cars) {
       car.lapStartedAtMs = 0;
@@ -527,18 +531,45 @@ export class Racing3dMatchEngine {
     this.emitFrame();
 
     const track = getRacing3DTrackById(this.config.trackId);
-    this.simInterval = setInterval(() => {
+    const scheduleNext = () => {
       if (this.disposed || this.phase !== 'RACING') return;
-      this.stepSimulation(track);
-    }, SIM_INTERVAL_MS);
+      const nowPerf = performance.now();
+      const targetNextTickAt = this.simClockStartPerfMs + (this.tickCount + 1) * SIM_TICK_MS;
+      const delay = Math.max(1, Math.round(targetNextTickAt - nowPerf));
+      this.simTimer = setTimeout(() => {
+        if (this.disposed || this.phase !== 'RACING') return;
+        const wakePerf = performance.now();
+        const elapsed = wakePerf - this.simClockStartPerfMs;
+        let steps = 0;
+        while (
+          elapsed + 1.5 >= (this.tickCount + 1) * SIM_TICK_MS &&
+          steps < 3 &&
+          this.phase === 'RACING' &&
+          !this.disposed
+        ) {
+          this.stepSimulation(track);
+          steps += 1;
+        }
+        // Si hubo una pausa prolongada del sistema, reajustar origen del reloj sin teletransportar la física
+        if (steps === 3 && wakePerf - this.simClockStartPerfMs > (this.tickCount + 2) * SIM_TICK_MS) {
+          this.simClockStartPerfMs = wakePerf - this.tickCount * SIM_TICK_MS;
+        }
+        if (steps > 0 && this.phase === 'RACING' && !this.disposed) {
+          this.emitFrame();
+        }
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
   }
 
   private tickStartX: number[] = [];
   private tickStartZ: number[] = [];
 
   private stepSimulation(track: Racing3DTrackDefinition): void {
+    const prevElapsedMs = this.tickCount * SIM_TICK_MS;
     this.tickCount += 1;
-    this.raceElapsedMs += SIM_INTERVAL_MS;
+    this.raceElapsedMs = this.tickCount * SIM_TICK_MS;
 
     const pushNotice = (notice: Omit<Racing3DEventNotice, 'id' | 'createdAt'>) => {
       this.addNotice(notice);
@@ -551,7 +582,7 @@ export class Racing3dMatchEngine {
     }
 
     for (let sub = 0; sub < SIM_SUBSTEPS; sub += 1) {
-      const subElapsedMs = this.raceElapsedMs - SIM_INTERVAL_MS + (sub + 1) * (SIM_INTERVAL_MS / SIM_SUBSTEPS);
+      const subElapsedMs = prevElapsedMs + (sub + 1) * (SIM_TICK_MS / SIM_SUBSTEPS);
       for (let i = 0; i < carCount; i += 1) {
         stepSingleCarPhysics(this.cars[i], track, SUBSTEP_DT, subElapsedMs, pushNotice);
       }
@@ -597,8 +628,6 @@ export class Racing3dMatchEngine {
         this.schedulePodium(850);
       }
     }
-
-    this.emitFrame();
   }
 
   private schedulePodium(delayMs: number): void {
@@ -684,9 +713,9 @@ export class Racing3dMatchEngine {
       clearTimeout(this.phaseTimer);
       this.phaseTimer = null;
     }
-    if (this.simInterval) {
-      clearInterval(this.simInterval);
-      this.simInterval = null;
+    if (this.simTimer) {
+      clearTimeout(this.simTimer);
+      this.simTimer = null;
     }
     if (this.finishGraceTimer) {
       clearTimeout(this.finishGraceTimer);

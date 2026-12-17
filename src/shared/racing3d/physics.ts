@@ -89,6 +89,8 @@ export interface CarPhysicsEntity {
   turboActive: boolean;
   turboEnergy: number;
   boostMs: number;
+  boostRamp: number;
+  boostPeakMult: number;
   bumpMs: number;
   recoverCooldownMs: number;
   offRoad: boolean;
@@ -199,6 +201,8 @@ export function createGridCarEntity(params: {
     turboActive: false,
     turboEnergy: 100,
     boostMs: 0,
+    boostRamp: 0,
+    boostPeakMult: 1,
     bumpMs: 0,
     recoverCooldownMs: 0,
     offRoad: false,
@@ -249,6 +253,9 @@ export function recoverCarToTrack(car: CarPhysicsEntity, track: Racing3DTrackDef
   car.driftChargeMs = 0;
   car.driftTier = 0;
   car.turboActive = false;
+  car.boostMs = 0;
+  car.boostRamp = 0;
+  car.boostPeakMult = 1;
   car.grounded = true;
   car.suspOffset = -0.08;
   car.suspVel = 0;
@@ -437,14 +444,32 @@ export function stepSingleCarPhysics(
     surfaceGrip *= 0.78;
   }
 
-  let turboMult = 1.0;
+  let targetTurboMult = 1.0;
   if (car.turboActive && car.boostMs > 0) {
-    turboMult = Math.max(phys.turboPower, 1.2) * 1.025;
+    targetTurboMult = Math.max(phys.turboPower, 1.2) * 1.025;
   } else if (car.turboActive) {
-    turboMult = phys.turboPower;
+    targetTurboMult = phys.turboPower;
   } else if (car.boostMs > 0) {
-    turboMult = 1.18;
+    targetTurboMult = 1.18;
   }
+
+  // Aceleración progresiva de nitro y turbos de pista (curva S natural sin tirones bruscos)
+  if (boostActive) {
+    car.boostRamp = clamp(car.boostRamp + dt / 0.65, 0, 1);
+    car.boostPeakMult = lerp(
+      Math.max(1, car.boostPeakMult),
+      targetTurboMult,
+      clamp(dt * 8.5, 0, 1),
+    );
+  } else {
+    car.boostRamp = clamp(car.boostRamp - dt / 0.45, 0, 1);
+    if (car.boostRamp <= 0.001) {
+      car.boostPeakMult = 1.0;
+    }
+  }
+
+  const easedBoost = car.boostRamp * car.boostRamp * (3 - 2 * car.boostRamp);
+  const turboMult = 1 + (car.boostPeakMult - 1) * easedBoost;
   const effectiveMaxSpeed = Math.min(
     MAX_ABSOLUTE_SPEED_MPS,
     phys.maxSpeed * surfaceCap * turboMult,
@@ -461,9 +486,14 @@ export function stepSingleCarPhysics(
     forwardSpeed += slopeGravity * dt;
 
     if (boostActive) {
-      const boostAccel = phys.accel * (car.turboActive ? 1.55 : 1.35);
+      const speedNorm = clamp(forwardSpeed / Math.max(1, effectiveMaxSpeed), 0, 1);
+      const baseDriveAccel = activeInput.throttle
+        ? phys.accel * (1.16 - speedNorm * 0.42)
+        : phys.accel * 0.92;
+      const peakBoostAccel = phys.accel * (car.turboActive ? 1.52 : 1.35);
+      const boostAccel = lerp(baseDriveAccel, peakBoostAccel, easedBoost);
       forwardSpeed += boostAccel * dt;
-      targetAccelPitch = -0.038;
+      targetAccelPitch = lerp(-0.022, -0.04, easedBoost);
     } else if (activeInput.throttle) {
       // Curva de par: empuja fuerte desde abajo y progresa suavemente hacia la punta
       const speedNorm = clamp(forwardSpeed / Math.max(1, effectiveMaxSpeed), 0, 1);
@@ -491,7 +521,7 @@ export function stepSingleCarPhysics(
     }
 
     if (forwardSpeed > effectiveMaxSpeed) {
-      const overDrag = boostActive ? 42 : 28;
+      const overDrag = boostActive ? 34 : 18;
       forwardSpeed = Math.max(effectiveMaxSpeed, forwardSpeed - overDrag * dt);
     }
 
@@ -977,6 +1007,7 @@ export function toCarSnapshot(car: CarPhysicsEntity, raceElapsedMs: number): Rac
     turboActive: car.turboActive,
     turboEnergy: Math.round(car.turboEnergy),
     boostMs: Math.round(car.boostMs),
+    boostRamp: Number((car.boostRamp * car.boostRamp * (3 - 2 * car.boostRamp)).toFixed(3)),
     bumpMs: Math.round(car.bumpMs),
     offRoad: car.offRoad,
     wrongWay: car.wrongWay,

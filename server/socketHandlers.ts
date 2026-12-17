@@ -257,6 +257,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('geo:state', result.room.geo);
       io.to(result.room.code).emit('draw:state', result.room.draw);
       io.to(result.room.code).emit('racing3d:state', result.room.racing3d);
+      io.to(result.room.code).emit('tournament:state', result.room.tournament);
     });
 
     socket.on('host:returnToLobby', (callback) => {
@@ -273,6 +274,7 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('draw:state', null);
       io.to(result.room.code).emit('draw:privateState', null);
       io.to(result.room.code).emit('racing3d:state', null);
+      io.to(result.room.code).emit('tournament:state', null);
       io.to(result.room.code).emit('room:state', result.room);
     });
 
@@ -464,6 +466,82 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         return;
       }
       roomManager.receiveRacing3dInput(socket.id, payload);
+    });
+
+    socket.on('tournament:openBuilder', (payload, callback) => {
+      const result = roomManager.openTournamentBuilder(socket.id, payload ?? {});
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+    });
+
+    socket.on('tournament:updateConfig', (payload, callback) => {
+      const result = roomManager.updateTournamentConfig(socket.id, payload ?? {});
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+    });
+
+    socket.on('tournament:start', (callback) => {
+      const result = roomManager.startTournament(socket.id);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+      io.to(result.room.code).emit('trivia:state', result.room.trivia);
+      io.to(result.room.code).emit('karts:state', result.room.karts);
+      io.to(result.room.code).emit('geo:state', result.room.geo);
+      io.to(result.room.code).emit('draw:state', result.room.draw);
+      io.to(result.room.code).emit('racing3d:state', result.room.racing3d);
+    });
+
+    socket.on('tournament:nextGame', (callback) => {
+      const result = roomManager.nextTournamentGame(socket.id);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+      io.to(result.room.code).emit('trivia:state', result.room.trivia);
+      io.to(result.room.code).emit('karts:state', result.room.karts);
+      io.to(result.room.code).emit('geo:state', result.room.geo);
+      io.to(result.room.code).emit('draw:state', result.room.draw);
+      io.to(result.room.code).emit('racing3d:state', result.room.racing3d);
+    });
+
+    socket.on('tournament:finishEarly', (callback) => {
+      const result = roomManager.finishTournamentEarly(socket.id);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+      callback({ ok: true });
+      io.to(result.room.code).emit('room:state', result.room);
+    });
+
+    socket.on('tournament:close', (callback) => {
+      const result = roomManager.closeTournament(socket.id);
+      if (!result.ok) {
+        callback(result);
+        return;
+      }
+      callback({ ok: true });
+      io.to(result.room.code).emit('trivia:state', null);
+      io.to(result.room.code).emit('karts:state', null);
+      io.to(result.room.code).emit('geo:state', null);
+      io.to(result.room.code).emit('draw:state', null);
+      io.to(result.room.code).emit('draw:privateState', null);
+      io.to(result.room.code).emit('racing3d:state', null);
+      io.to(result.room.code).emit('room:state', result.room);
     });
 
     socket.on('host:transferHost', (payload, callback) => {

@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
+import { TournamentBuilderPanel } from '../components/tournament/TournamentBuilderPanel.tsx';
 import { useSocketStatus } from '../services/socket.ts';
 import { getGameById, getGameCatalog } from '../shared/gameRegistry.ts';
+import type { TournamentScoringMode } from '../shared/tournament/types.ts';
 import {
   MAX_NICKNAME_LENGTH,
   MIN_NICKNAME_LENGTH,
@@ -33,6 +35,18 @@ interface MobileLobbyViewProps {
   onUpdateColor: (colorId: string) => void;
   onSelectGame: (gameId: string) => void;
   onStartGame: (gameId: string) => void;
+  onOpenTournamentBuilder: (payload?: {
+    name?: string;
+    gameIds?: string[];
+    scoringMode?: TournamentScoringMode;
+  }) => void;
+  onUpdateTournamentConfig: (payload: {
+    name?: string;
+    gameIds?: string[];
+    scoringMode?: TournamentScoringMode;
+  }) => void;
+  onStartTournament: () => void;
+  onCloseTournament: () => void;
   onSetControlTestLayout: (layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null) => void;
   onTransferHost: (targetPlayerId: string) => void;
   onKickPlayer: (targetPlayerId: string) => void;
@@ -49,6 +63,10 @@ export function MobileLobbyView({
   onUpdateColor,
   onSelectGame,
   onStartGame,
+  onOpenTournamentBuilder,
+  onUpdateTournamentConfig,
+  onStartTournament,
+  onCloseTournament,
   onSetControlTestLayout,
   onTransferHost,
   onKickPlayer,
@@ -242,6 +260,17 @@ export function MobileLobbyView({
             </div>
           </div>
         </section>
+
+        <TournamentBuilderPanel
+          tournament={room.tournament}
+          playerCount={room.players.length}
+          canControl={currentPlayer.isHost}
+          compact
+          onOpenBuilder={onOpenTournamentBuilder}
+          onUpdateConfig={onUpdateTournamentConfig}
+          onStartTournament={onStartTournament}
+          onCloseTournament={onCloseTournament}
+        />
 
         <section className="rounded-2xl border border-white/10 bg-[#121620] p-5">
           <div className="flex items-center justify-between gap-3">

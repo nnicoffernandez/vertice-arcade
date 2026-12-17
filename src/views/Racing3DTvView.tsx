@@ -96,18 +96,18 @@ export function Racing3DTvView({
   }, [racing3d.serverNow, racing3d.phase]);
 
   useEffect(() => {
-    if (
-      racing3d.phase !== 'COUNTDOWN' &&
-      racing3d.phase !== 'TRACK_INTRO' &&
-      racing3d.phase !== 'RACING'
-    ) {
+    const needsTimer =
+      racing3d.phase === 'COUNTDOWN' ||
+      racing3d.phase === 'TRACK_INTRO' ||
+      (racing3d.phase === 'RACING' && hudFrame?.finishGraceEndsAt != null);
+    if (!needsTimer) {
       return;
     }
     const timer = setInterval(() => {
       setNowMs(Date.now() + clockOffsetRef.current);
-    }, 90);
+    }, 100);
     return () => clearInterval(timer);
-  }, [racing3d.phase]);
+  }, [racing3d.phase, hudFrame?.finishGraceEndsAt]);
 
   // Guardar estadísticas locales al terminar carrera
   useEffect(() => {
@@ -211,9 +211,12 @@ export function Racing3DTvView({
       rendererRef.current?.pushFrame(frame);
 
       const now = performance.now();
-      if (now - lastHudSync >= 75) {
+      if (now - lastHudSync >= 100) {
         lastHudSync = now;
         setHudFrame(frame);
+        if (frame.finishGraceEndsAt != null) {
+          setNowMs(Date.now() + clockOffsetRef.current);
+        }
       }
 
       if (frame.recentEvents.length > 0) {

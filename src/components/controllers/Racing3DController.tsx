@@ -48,6 +48,8 @@ export function Racing3DController({
 
   const seqRef = useRef(1);
   const recoverPulseRef = useRef(false);
+  const lastEmitAtRef = useRef(0);
+  const lastEmittedSteerRef = useRef(0);
   const stateRef = useRef({
     steer: 0,
     throttle: false,
@@ -60,6 +62,8 @@ export function Racing3DController({
     (forceRecover = false) => {
       seqRef.current += 1;
       const cur = stateRef.current;
+      lastEmitAtRef.current = performance.now();
+      lastEmittedSteerRef.current = cur.steer;
       onSendInput({
         steer: Number(cur.steer.toFixed(3)),
         throttle: cur.throttle,
@@ -162,17 +166,21 @@ export function Racing3DController({
     };
   }, [emitInput]);
 
-  const computeSteerFromPointer = (clientX: number) => {
+  const computeSteerFromPointer = (clientX: number, immediate = false) => {
     const el = steerZoneRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const rel = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-    // Zona muerta central muy pequeña + respuesta progresiva suave
-    const clamped = Math.max(-1, Math.min(1, rel * 1.18));
+    // Zona muerta central muy pequeña + respuesta progresiva suave calibrada a las flechas
+    const clamped = Math.max(-1, Math.min(1, rel * 1.35));
     const finalSteer = Math.abs(clamped) < 0.08 ? 0 : clamped;
     stateRef.current.steer = finalSteer;
     setSteerVal(finalSteer);
-    emitInput(false);
+    const now = performance.now();
+    const steerDelta = Math.abs(finalSteer - lastEmittedSteerRef.current);
+    if (immediate || steerDelta >= 0.05 || now - lastEmitAtRef.current >= 14) {
+      emitInput(false);
+    }
   };
 
   const setActionButton = (action: 'throttle' | 'brake' | 'drift' | 'turbo', active: boolean) => {
@@ -288,11 +296,11 @@ export function Racing3DController({
               e.currentTarget.setPointerCapture(e.pointerId);
               steerPointerIdRef.current = e.pointerId;
               triggerHaptic('tap', true);
-              computeSteerFromPointer(e.clientX);
+              computeSteerFromPointer(e.clientX, true);
             }}
             onPointerMove={(e) => {
               if (steerPointerIdRef.current === e.pointerId) {
-                computeSteerFromPointer(e.clientX);
+                computeSteerFromPointer(e.clientX, false);
               }
             }}
             onPointerUp={(e) => {
@@ -311,21 +319,23 @@ export function Racing3DController({
                 emitInput(false);
               }
             }}
-            className="relative flex-1 min-h-[140px] rounded-2xl border-2 border-white/15 bg-gradient-to-b from-slate-900 to-slate-950 overflow-hidden flex items-center justify-between px-4 cursor-ew-resize active:border-cyan-400/60"
+            className="relative flex-1 min-h-[140px] rounded-2xl border-2 border-white/15 bg-gradient-to-b from-slate-900 to-slate-950 overflow-hidden flex items-center justify-center px-3 cursor-ew-resize active:border-cyan-400/60"
           >
-            {/* Guía de carril del volante */}
-            <div className="w-16 h-16 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-2xl font-black text-slate-300 pointer-events-none">
-              ◀
-            </div>
-            <div className="flex-1 mx-3 h-2.5 rounded-full bg-white/10 relative pointer-events-none">
-              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0.5 h-5 bg-white/30" />
-              <div
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-10 h-10 rounded-full border-2 border-cyan-300 bg-cyan-400/30 shadow-lg transition-transform duration-75"
-                style={{ left: `${50 + steerVal * 44}%` }}
-              />
-            </div>
-            <div className="w-16 h-16 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-2xl font-black text-slate-300 pointer-events-none">
-              ▶
+            {/* Guía de carril del volante con flechas moderadamente más cercanas */}
+            <div className="w-full max-w-[272px] flex items-center justify-center pointer-events-none">
+              <div className="w-16 h-16 shrink-0 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-2xl font-black text-slate-300">
+                ◀
+              </div>
+              <div className="flex-1 mx-2.5 h-2.5 rounded-full bg-white/10 relative">
+                <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0.5 h-5 bg-white/30" />
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-10 h-10 rounded-full border-2 border-cyan-300 bg-cyan-400/30 shadow-lg transition-transform duration-75"
+                  style={{ left: `${50 + steerVal * 42}%` }}
+                />
+              </div>
+              <div className="w-16 h-16 shrink-0 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-2xl font-black text-slate-300">
+                ▶
+              </div>
             </div>
           </div>
         </div>

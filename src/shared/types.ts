@@ -86,6 +86,7 @@ import type { DrawPublicState } from './draw/types.ts';
 import type { GeoPublicState } from './geo/types.ts';
 import type { KartPublicState } from './karts/types.ts';
 import type { Racing3DPublicState } from './racing3d/types.ts';
+import type { TournamentPublicState } from './tournament/types.ts';
 import type { TriviaPublicState } from './triviaTypes.ts';
 
 export type RoomStatus = 'LOBBY' | 'IN_GAME' | 'RESULTS';
@@ -116,6 +117,7 @@ export interface RoomState {
   geo: GeoPublicState | null;
   draw: DrawPublicState | null;
   racing3d: Racing3DPublicState | null;
+  tournament: TournamentPublicState | null;
   tvConnected: boolean;
   locked: boolean;
   players: Player[];

@@ -12,12 +12,14 @@ import {
 } from 'lucide-react';
 import { PlayerAvatarBadge } from '../components/PlayerAvatarBadge.tsx';
 import { QrCodeCard } from '../components/QrCodeCard.tsx';
+import { TournamentBuilderPanel } from '../components/tournament/TournamentBuilderPanel.tsx';
 import { useSocketStatus } from '../services/socket.ts';
 import {
   CONTROL_SCHEMA_PRESETS,
   type PlayerControlSnapshot,
 } from '../shared/controlSchemas.ts';
 import { getGameById, getGameCatalog } from '../shared/gameRegistry.ts';
+import type { TournamentScoringMode } from '../shared/tournament/types.ts';
 import type { ControlLayoutType, RoomState } from '../shared/types.ts';
 
 interface HostLobbyViewProps {
@@ -26,6 +28,18 @@ interface HostLobbyViewProps {
   actionError?: string | null;
   onSelectGame: (gameId: string) => void;
   onStartGame: (gameId: string) => void;
+  onOpenTournamentBuilder: (payload?: {
+    name?: string;
+    gameIds?: string[];
+    scoringMode?: TournamentScoringMode;
+  }) => void;
+  onUpdateTournamentConfig: (payload: {
+    name?: string;
+    gameIds?: string[];
+    scoringMode?: TournamentScoringMode;
+  }) => void;
+  onStartTournament: () => void;
+  onCloseTournament: () => void;
   onSetControlTestLayout: (layout: Exclude<ControlLayoutType, 'LOBBY_WAITING'> | null) => void;
   onResetControlTestInputs: () => void;
   onSetRoomLock: (locked: boolean) => void;
@@ -44,6 +58,10 @@ export function HostLobbyView({
   actionError,
   onSelectGame,
   onStartGame,
+  onOpenTournamentBuilder,
+  onUpdateTournamentConfig,
+  onStartTournament,
+  onCloseTournament,
   onSetControlTestLayout,
   onResetControlTestInputs,
   onSetRoomLock,
@@ -346,12 +364,22 @@ export function HostLobbyView({
               )}
             </div>
 
+            <TournamentBuilderPanel
+              tournament={room.tournament}
+              playerCount={room.players.length}
+              canControl
+              onOpenBuilder={onOpenTournamentBuilder}
+              onUpdateConfig={onUpdateTournamentConfig}
+              onStartTournament={onStartTournament}
+              onCloseTournament={onCloseTournament}
+            />
+
             <div className="rounded-2xl border border-white/10 bg-[#121620] p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <Gamepad2 className="h-5 w-5 text-amber-400" />
                   <h2 className="font-display text-xl font-bold text-slate-50">
-                    Catálogo de sala
+                    Catálogo de sala (Partida individual)
                   </h2>
                 </div>
                 <span className="text-xs text-slate-400">

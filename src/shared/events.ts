@@ -40,6 +40,7 @@ import type {
   Racing3DWindowTintId,
 } from './racing3d/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './triviaTypes.ts';
+import type { TournamentPublicState, TournamentScoringMode } from './tournament/types.ts';
 import type { ControlLayoutType, Player, RoomState } from './types.ts';
 
 export type ActionResult<T = void> =
@@ -241,6 +242,18 @@ export interface ClientToServerEvents {
     callback: (result: ActionResult) => void,
   ) => void;
   'racing3d:input': (payload: Racing3DInputPayload) => void;
+  'tournament:openBuilder': (
+    payload: { name?: string; gameIds?: string[]; scoringMode?: TournamentScoringMode },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'tournament:updateConfig': (
+    payload: { name?: string; gameIds?: string[]; scoringMode?: TournamentScoringMode },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'tournament:start': (callback: (result: ActionResult) => void) => void;
+  'tournament:nextGame': (callback: (result: ActionResult) => void) => void;
+  'tournament:finishEarly': (callback: (result: ActionResult) => void) => void;
+  'tournament:close': (callback: (result: ActionResult) => void) => void;
 }
 
 export interface ServerToClientEvents {
@@ -263,4 +276,5 @@ export interface ServerToClientEvents {
   'draw:strokeEnd': (payload: DrawStrokeEndBroadcast) => void;
   'racing3d:state': (racing3d: Racing3DPublicState | null) => void;
   'racing3d:frame': (frame: Racing3DFrameState) => void;
+  'tournament:state': (tournament: TournamentPublicState | null) => void;
 }

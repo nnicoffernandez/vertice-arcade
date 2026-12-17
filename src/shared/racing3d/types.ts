@@ -197,6 +197,7 @@ export interface Racing3DCarSnapshot {
   turboActive: boolean;
   turboEnergy: number; // 0..100
   boostMs: number;
+  boostRamp?: number; // 0..1 progresión suave del turbo/nitro
   bumpMs: number;
   offRoad: boolean;
   wrongWay: boolean;
@@ -216,6 +217,7 @@ export interface Racing3DFrameState {
   matchId: string;
   phase: Racing3DMatchPhase;
   tick: number;
+  simTimeMs?: number;
   serverNow: number;
   raceElapsedMs: number;
   finishGraceEndsAt: number | null;

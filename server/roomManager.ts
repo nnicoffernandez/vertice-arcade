@@ -59,6 +59,9 @@ import { DrawMatchEngine, type DrawTimingOptions } from './drawEngine.ts';
 import { GeoMatchEngine, type GeoTimingOptions } from './geoEngine.ts';
 import { KartMatchEngine, type KartsTimingOptions } from './kartsEngine.ts';
 import { Racing3dMatchEngine, type Racing3dTimingOptions } from './racing3dEngine.ts';
+import { getTournamentGameAdapter } from '../src/shared/tournament/scoring.ts';
+import type { TournamentPublicState, TournamentScoringMode } from '../src/shared/tournament/types.ts';
+import { TournamentEngine } from './tournamentEngine.ts';
 import { TriviaMatchEngine, type TriviaTimingOptions } from './triviaEngine.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -87,6 +90,7 @@ interface InternalRoom {
   geoEngine: GeoMatchEngine | null;
   drawEngine: DrawMatchEngine | null;
   racing3dEngine: Racing3dMatchEngine | null;
+  tournamentEngine: TournamentEngine | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
   controlSnapshots: Map<string, PlayerControlSnapshot>;
@@ -114,6 +118,7 @@ export interface RoomManagerOptions {
   onDrawStrokeEnd?: (roomCode: string, payload: DrawStrokeEndBroadcast) => void;
   onRacing3dStateUpdated?: (roomCode: string, racing3d: Racing3DPublicState | null) => void;
   onRacing3dFrameUpdated?: (roomCode: string, frame: Racing3DFrameState) => void;
+  onTournamentStateUpdated?: (roomCode: string, tournament: TournamentPublicState | null) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
 
@@ -156,6 +161,10 @@ export class RoomManager {
     racing3d: Racing3DPublicState | null,
   ) => void;
   private readonly onRacing3dFrameUpdated?: (roomCode: string, frame: Racing3DFrameState) => void;
+  private readonly onTournamentStateUpdated?: (
+    roomCode: string,
+    tournament: TournamentPublicState | null,
+  ) => void;
   private readonly onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 
   constructor(options: RoomManagerOptions = {}) {
@@ -180,6 +189,7 @@ export class RoomManager {
     this.onDrawStrokeEnd = options.onDrawStrokeEnd;
     this.onRacing3dStateUpdated = options.onRacing3dStateUpdated;
     this.onRacing3dFrameUpdated = options.onRacing3dFrameUpdated;
+    this.onTournamentStateUpdated = options.onTournamentStateUpdated;
     this.onRoomExpired = options.onRoomExpired;
   }
 
@@ -213,6 +223,7 @@ export class RoomManager {
       geoEngine: null,
       drawEngine: null,
       racing3dEngine: null,
+      tournamentEngine: null,
       players: [],
       playerDisconnectTimers: new Map(),
       controlSnapshots: new Map(),
@@ -341,11 +352,7 @@ export class RoomManager {
           role: 'PLAYER',
           playerId: existingPlayer.id,
         });
-        room.triviaEngine?.syncPlayers(room.players);
-        room.kartsEngine?.syncPlayers(room.players);
-        room.geoEngine?.syncPlayers(room.players);
-        room.drawEngine?.syncPlayers(room.players);
-        room.racing3dEngine?.syncPlayers(room.players);
+        this.syncAllActiveEngines(room);
 
         return {
           ok: true,
@@ -405,11 +412,7 @@ export class RoomManager {
 
     room.players.push(player);
     this.socketToRoom.set(socketId, { code, role: 'PLAYER', playerId: player.id });
-    room.triviaEngine?.syncPlayers(room.players);
-    room.kartsEngine?.syncPlayers(room.players);
-    room.geoEngine?.syncPlayers(room.players);
-    room.drawEngine?.syncPlayers(room.players);
-    room.racing3dEngine?.syncPlayers(room.players);
+    this.syncAllActiveEngines(room);
 
     return {
       ok: true,
@@ -506,11 +509,7 @@ export class RoomManager {
     if (!room.players.some((p) => p.isHost)) {
       this.promoteNextHost(room);
     }
-    room.triviaEngine?.syncPlayers(room.players);
-    room.kartsEngine?.syncPlayers(room.players);
-    room.geoEngine?.syncPlayers(room.players);
-    room.drawEngine?.syncPlayers(room.players);
-    room.racing3dEngine?.syncPlayers(room.players);
+    this.syncAllActiveEngines(room);
 
     return {
       ok: true,
@@ -537,11 +536,7 @@ export class RoomManager {
     }
 
     player.nickname = validation.nickname;
-    room.triviaEngine?.syncPlayers(room.players);
-    room.kartsEngine?.syncPlayers(room.players);
-    room.geoEngine?.syncPlayers(room.players);
-    room.drawEngine?.syncPlayers(room.players);
-    room.racing3dEngine?.syncPlayers(room.players);
+    this.syncAllActiveEngines(room);
     return {
       ok: true,
       room: this.toPublicRoomState(room),
@@ -574,11 +569,7 @@ export class RoomManager {
     player.colorId = chosenColor.id;
     player.colorHex = chosenColor.hex;
     player.emblem = chosenColor.emblem;
-    room.triviaEngine?.syncPlayers(room.players);
-    room.kartsEngine?.syncPlayers(room.players);
-    room.geoEngine?.syncPlayers(room.players);
-    room.drawEngine?.syncPlayers(room.players);
-    room.racing3dEngine?.syncPlayers(room.players);
+    this.syncAllActiveEngines(room);
 
     return {
       ok: true,
@@ -633,16 +624,210 @@ export class RoomManager {
       };
     }
 
-    room.triviaEngine?.dispose();
-    room.triviaEngine = null;
-    room.kartsEngine?.dispose();
-    room.kartsEngine = null;
-    room.geoEngine?.dispose();
-    room.geoEngine = null;
-    room.drawEngine?.dispose();
-    room.drawEngine = null;
-    room.racing3dEngine?.dispose();
-    room.racing3dEngine = null;
+    // Si había un torneo previo configurado o terminado, salir a modo partida individual limpia
+    room.tournamentEngine = null;
+    this.launchGameInRoom(room, game.id);
+    this.onTournamentStateUpdated?.(room.code, null);
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  openTournamentBuilder(
+    socketId: string,
+    payload?: { name?: string; gameIds?: string[]; scoringMode?: TournamentScoringMode },
+  ): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    if (room.activeGameId) {
+      return {
+        ok: false,
+        error: 'Volvé al lobby o finalizá la partida actual antes de configurar un torneo.',
+      };
+    }
+
+    room.tournamentEngine = new TournamentEngine({
+      players: room.players,
+      name: payload?.name,
+      gameIds: payload?.gameIds,
+      scoringMode: payload?.scoringMode,
+    });
+    room.status = 'LOBBY';
+
+    const publicState = room.tournamentEngine.getPublicState();
+    this.onTournamentStateUpdated?.(room.code, publicState);
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  updateTournamentConfig(
+    socketId: string,
+    payload: { name?: string; gameIds?: string[]; scoringMode?: TournamentScoringMode },
+  ): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    if (!room.tournamentEngine) {
+      room.tournamentEngine = new TournamentEngine({
+        players: room.players,
+        name: payload.name,
+        gameIds: payload.gameIds,
+        scoringMode: payload.scoringMode,
+      });
+    } else {
+      const updateResult = room.tournamentEngine.updateConfig(payload);
+      if (!updateResult.ok) {
+        return updateResult;
+      }
+    }
+
+    this.onTournamentStateUpdated?.(room.code, room.tournamentEngine.getPublicState());
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  startTournament(socketId: string): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    if (room.activeGameId) {
+      return { ok: false, error: 'Ya hay una partida en curso en la sala.' };
+    }
+    if (!room.tournamentEngine) {
+      return { ok: false, error: 'Primero configurá la lista de juegos del torneo.' };
+    }
+
+    const startRes = room.tournamentEngine.startTournament(room.players);
+    if (!startRes.ok) {
+      return startRes;
+    }
+
+    this.launchGameInRoom(room, startRes.firstGameId);
+    this.onTournamentStateUpdated?.(room.code, room.tournamentEngine.getPublicState());
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  nextTournamentGame(socketId: string): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    if (!room.tournamentEngine) {
+      return { ok: false, error: 'No hay ningún torneo activo en esta sala.' };
+    }
+    if (room.activeGameId) {
+      return { ok: false, error: 'Todavía hay un juego en curso.' };
+    }
+
+    const nextRes = room.tournamentEngine.advanceToNextGame(room.players);
+    if (!nextRes.ok) {
+      return nextRes;
+    }
+
+    this.launchGameInRoom(room, nextRes.nextGameId);
+    this.onTournamentStateUpdated?.(room.code, room.tournamentEngine.getPublicState());
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  finishTournamentEarly(socketId: string): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    if (!room.tournamentEngine) {
+      return { ok: false, error: 'No hay ningún torneo activo.' };
+    }
+    if (room.activeGameId) {
+      return { ok: false, error: 'Finalizá o salí de la partida actual primero.' };
+    }
+
+    const finishRes = room.tournamentEngine.finishEarly();
+    if (!finishRes.ok) {
+      return finishRes;
+    }
+
+    room.status = 'RESULTS';
+    this.onTournamentStateUpdated?.(room.code, room.tournamentEngine.getPublicState());
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  closeTournament(socketId: string): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    this.disposeSingleGameEngines(room);
+    room.tournamentEngine = null;
+    room.activeGameId = null;
+    room.status = 'LOBBY';
+    this.onTournamentStateUpdated?.(room.code, null);
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  returnToLobby(socketId: string): { ok: true; room: RoomState } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+
+    const { room } = auth;
+    this.disposeSingleGameEngines(room);
+    room.tournamentEngine = null;
+    room.activeGameId = null;
+    room.status = 'LOBBY';
+    this.onTournamentStateUpdated?.(room.code, null);
+
+    return {
+      ok: true,
+      room: this.toPublicRoomState(room),
+    };
+  }
+
+  private launchGameInRoom(room: InternalRoom, gameId: string): void {
+    const game = getGameById(gameId);
+    if (!game) {
+      return;
+    }
+
+    this.disposeSingleGameEngines(room);
     room.activeControlTestLayout = null;
     room.controlSnapshots.clear();
     room.selectedGameId = game.id;
@@ -658,6 +843,9 @@ export class RoomManager {
           if (!this.rooms.has(room.code) || room.activeGameId !== 'mente-maestra') {
             return;
           }
+          if (room.tournamentEngine?.getPhase() === 'IN_GAME') {
+            room.tournamentEngine.setActiveMatchId(triviaState.matchId);
+          }
           room.status = triviaState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
           this.onTriviaStateUpdated?.(room.code, triviaState);
           if (triviaState.phase === 'PODIUM') {
@@ -666,6 +854,10 @@ export class RoomManager {
               if (standing) {
                 p.score = standing.score;
               }
+            }
+            if (room.tournamentEngine && room.tournamentEngine.getPhase() === 'IN_GAME') {
+              this.handleTournamentMatchPodium(room, 'mente-maestra');
+              return;
             }
             this.onRoomUpdated?.(this.toPublicRoomState(room));
           }
@@ -679,6 +871,9 @@ export class RoomManager {
           if (!this.rooms.has(room.code) || room.activeGameId !== 'apex-karts') {
             return;
           }
+          if (room.tournamentEngine?.getPhase() === 'IN_GAME') {
+            room.tournamentEngine.setActiveMatchId(kartsState.matchId);
+          }
           room.status = kartsState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
           this.onKartsStateUpdated?.(room.code, kartsState);
           if (kartsState.phase === 'PODIUM') {
@@ -687,6 +882,10 @@ export class RoomManager {
               if (standing) {
                 p.score = Math.max(20, (9 - standing.rank) * 100);
               }
+            }
+            if (room.tournamentEngine && room.tournamentEngine.getPhase() === 'IN_GAME') {
+              this.handleTournamentMatchPodium(room, 'apex-karts');
+              return;
             }
             this.onRoomUpdated?.(this.toPublicRoomState(room));
           }
@@ -707,6 +906,9 @@ export class RoomManager {
           if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-geo') {
             return;
           }
+          if (room.tournamentEngine?.getPhase() === 'IN_GAME') {
+            room.tournamentEngine.setActiveMatchId(geoState.matchId);
+          }
           room.status = geoState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
           this.onGeoStateUpdated?.(room.code, geoState);
           if (geoState.phase === 'PODIUM') {
@@ -715,6 +917,10 @@ export class RoomManager {
               if (standing) {
                 p.score = standing.score;
               }
+            }
+            if (room.tournamentEngine && room.tournamentEngine.getPhase() === 'IN_GAME') {
+              this.handleTournamentMatchPodium(room, 'vertice-geo');
+              return;
             }
             this.onRoomUpdated?.(this.toPublicRoomState(room));
           }
@@ -729,6 +935,9 @@ export class RoomManager {
           if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-draw') {
             return;
           }
+          if (room.tournamentEngine?.getPhase() === 'IN_GAME') {
+            room.tournamentEngine.setActiveMatchId(drawState.matchId);
+          }
           room.status = drawState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
           this.onDrawStateUpdated?.(room.code, drawState);
           if (drawState.phase === 'PODIUM') {
@@ -737,6 +946,10 @@ export class RoomManager {
               if (standing) {
                 p.score = standing.score;
               }
+            }
+            if (room.tournamentEngine && room.tournamentEngine.getPhase() === 'IN_GAME') {
+              this.handleTournamentMatchPodium(room, 'vertice-draw');
+              return;
             }
             this.onRoomUpdated?.(this.toPublicRoomState(room));
           }
@@ -783,6 +996,9 @@ export class RoomManager {
           if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-racing') {
             return;
           }
+          if (room.tournamentEngine?.getPhase() === 'IN_GAME') {
+            room.tournamentEngine.setActiveMatchId(racing3dState.matchId);
+          }
           room.status = racing3dState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
           this.onRacing3dStateUpdated?.(room.code, racing3dState);
           if (racing3dState.phase === 'PODIUM') {
@@ -791,6 +1007,10 @@ export class RoomManager {
               if (standing) {
                 p.score = Math.max(20, (9 - standing.rank) * 120);
               }
+            }
+            if (room.tournamentEngine && room.tournamentEngine.getPhase() === 'IN_GAME') {
+              this.handleTournamentMatchPodium(room, 'vertice-racing');
+              return;
             }
             this.onRoomUpdated?.(this.toPublicRoomState(room));
           }
@@ -803,20 +1023,58 @@ export class RoomManager {
         },
       });
     }
-
-    return {
-      ok: true,
-      room: this.toPublicRoomState(room),
-    };
   }
 
-  returnToLobby(socketId: string): { ok: true; room: RoomState } | { ok: false; error: string } {
-    const auth = this.authorizeHostControl(socketId);
-    if (!auth.ok) {
-      return auth;
+  private handleTournamentMatchPodium(room: InternalRoom, gameId: string): void {
+    const tournament = room.tournamentEngine;
+    if (!tournament || tournament.getPhase() !== 'IN_GAME') {
+      return;
     }
 
-    const { room } = auth;
+    const adapter = getTournamentGameAdapter(gameId);
+    const extracted = adapter.extractFromRoomState({
+      trivia: room.triviaEngine ? room.triviaEngine.getPublicState() : null,
+      karts: room.kartsEngine ? room.kartsEngine.getPublicState() : null,
+      geo: room.geoEngine ? room.geoEngine.getPublicState() : null,
+      draw: room.drawEngine ? room.drawEngine.getPublicState() : null,
+      racing3d: room.racing3dEngine ? room.racing3dEngine.getPublicState() : null,
+    });
+    if (!extracted) {
+      return;
+    }
+
+    const ingestRes = tournament.ingestCompletedGame({
+      matchId: extracted.matchId,
+      gameId,
+      entries: extracted.entries,
+      players: room.players,
+    });
+    if (!ingestRes.ok || ingestRes.duplicate) {
+      return;
+    }
+
+    const tState = tournament.getPublicState();
+    for (const p of room.players) {
+      const row = tState.standings.find((s) => s.playerId === p.id);
+      if (row) {
+        p.score = row.totalPoints;
+      }
+    }
+
+    this.disposeSingleGameEngines(room);
+    room.activeGameId = null;
+    room.status = 'RESULTS';
+
+    this.onTriviaStateUpdated?.(room.code, null);
+    this.onKartsStateUpdated?.(room.code, null);
+    this.onGeoStateUpdated?.(room.code, null);
+    this.onDrawStateUpdated?.(room.code, null);
+    this.onRacing3dStateUpdated?.(room.code, null);
+    this.onTournamentStateUpdated?.(room.code, tState);
+    this.onRoomUpdated?.(this.toPublicRoomState(room));
+  }
+
+  private disposeSingleGameEngines(room: InternalRoom): void {
     room.triviaEngine?.dispose();
     room.triviaEngine = null;
     room.kartsEngine?.dispose();
@@ -827,13 +1085,15 @@ export class RoomManager {
     room.drawEngine = null;
     room.racing3dEngine?.dispose();
     room.racing3dEngine = null;
-    room.activeGameId = null;
-    room.status = 'LOBBY';
+  }
 
-    return {
-      ok: true,
-      room: this.toPublicRoomState(room),
-    };
+  private syncAllActiveEngines(room: InternalRoom): void {
+    room.triviaEngine?.syncPlayers(room.players);
+    room.kartsEngine?.syncPlayers(room.players);
+    room.geoEngine?.syncPlayers(room.players);
+    room.drawEngine?.syncPlayers(room.players);
+    room.racing3dEngine?.syncPlayers(room.players);
+    room.tournamentEngine?.syncPlayers(room.players);
   }
 
   updateTriviaConfig(
@@ -1391,11 +1651,7 @@ export class RoomManager {
     if (wasHost) {
       this.promoteNextHost(room);
     }
-    room.triviaEngine?.syncPlayers(room.players);
-    room.kartsEngine?.syncPlayers(room.players);
-    room.geoEngine?.syncPlayers(room.players);
-    room.drawEngine?.syncPlayers(room.players);
-    room.racing3dEngine?.syncPlayers(room.players);
+    this.syncAllActiveEngines(room);
 
     return {
       ok: true,
@@ -1656,11 +1912,7 @@ export class RoomManager {
       if (wasHost) {
         this.promoteNextHost(currentRoom);
       }
-      currentRoom.triviaEngine?.syncPlayers(currentRoom.players);
-      currentRoom.kartsEngine?.syncPlayers(currentRoom.players);
-      currentRoom.geoEngine?.syncPlayers(currentRoom.players);
-      currentRoom.drawEngine?.syncPlayers(currentRoom.players);
-      currentRoom.racing3dEngine?.syncPlayers(currentRoom.players);
+      this.syncAllActiveEngines(currentRoom);
 
       this.onRoomUpdated?.(this.toPublicRoomState(currentRoom));
       if (removedSnapshot) {
@@ -1672,11 +1924,7 @@ export class RoomManager {
     }, this.playerGraceMs);
 
     room.playerDisconnectTimers.set(player.id, timer);
-    room.triviaEngine?.syncPlayers(room.players);
-    room.kartsEngine?.syncPlayers(room.players);
-    room.geoEngine?.syncPlayers(room.players);
-    room.drawEngine?.syncPlayers(room.players);
-    room.racing3dEngine?.syncPlayers(room.players);
+    this.syncAllActiveEngines(room);
 
     return { updatedRoom: this.toPublicRoomState(room) };
   }
@@ -1726,11 +1974,7 @@ export class RoomManager {
     if (wasHost) {
       this.promoteNextHost(room);
     }
-    room.triviaEngine?.syncPlayers(room.players);
-    room.kartsEngine?.syncPlayers(room.players);
-    room.geoEngine?.syncPlayers(room.players);
-    room.drawEngine?.syncPlayers(room.players);
-    room.racing3dEngine?.syncPlayers(room.players);
+    this.syncAllActiveEngines(room);
 
     return {
       updatedRoom: this.toPublicRoomState(room),
@@ -1747,16 +1991,8 @@ export class RoomManager {
 
   dispose(): void {
     for (const room of this.rooms.values()) {
-      room.triviaEngine?.dispose();
-      room.triviaEngine = null;
-      room.kartsEngine?.dispose();
-      room.kartsEngine = null;
-      room.geoEngine?.dispose();
-      room.geoEngine = null;
-      room.drawEngine?.dispose();
-      room.drawEngine = null;
-      room.racing3dEngine?.dispose();
-      room.racing3dEngine = null;
+      this.disposeSingleGameEngines(room);
+      room.tournamentEngine = null;
       if (room.tvDisconnectTimer) {
         clearTimeout(room.tvDisconnectTimer);
       }
@@ -1770,16 +2006,8 @@ export class RoomManager {
   }
 
   private destroyRoom(room: InternalRoom): string[] {
-    room.triviaEngine?.dispose();
-    room.triviaEngine = null;
-    room.kartsEngine?.dispose();
-    room.kartsEngine = null;
-    room.geoEngine?.dispose();
-    room.geoEngine = null;
-    room.drawEngine?.dispose();
-    room.drawEngine = null;
-    room.racing3dEngine?.dispose();
-    room.racing3dEngine = null;
+    this.disposeSingleGameEngines(room);
+    room.tournamentEngine = null;
     if (room.tvDisconnectTimer) {
       clearTimeout(room.tvDisconnectTimer);
       room.tvDisconnectTimer = null;
@@ -1967,6 +2195,7 @@ export class RoomManager {
       geo: room.geoEngine ? room.geoEngine.getPublicState() : null,
       draw: room.drawEngine ? room.drawEngine.getPublicState() : null,
       racing3d: room.racing3dEngine ? room.racing3dEngine.getPublicState() : null,
+      tournament: room.tournamentEngine ? room.tournamentEngine.getPublicState() : null,
       tvConnected: room.tvConnected,
       locked: room.locked,
       maxPlayers: MAX_PLAYERS_PER_ROOM,

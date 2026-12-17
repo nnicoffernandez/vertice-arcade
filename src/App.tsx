@@ -3,6 +3,7 @@ import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
 import { DrawGameController } from './components/controllers/DrawGameController.tsx';
 import { GeoGameController } from './components/controllers/GeoGameController.tsx';
 import { KartsGameController } from './components/controllers/KartsGameController.tsx';
+import { MobileTournamentView } from './components/controllers/MobileTournamentView.tsx';
 import { Racing3DGameController } from './components/controllers/Racing3DGameController.tsx';
 import { TriviaGameController } from './components/controllers/TriviaGameController.tsx';
 import type { DrawCanvasClientEvent } from './components/draw/DrawCanvas.tsx';
@@ -57,6 +58,10 @@ import type {
   Racing3DVehicleId,
   Racing3DWindowTintId,
 } from './shared/racing3d/types.ts';
+import type {
+  TournamentPublicState,
+  TournamentScoringMode,
+} from './shared/tournament/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
 import { DrawTvView } from './views/DrawTvView.tsx';
@@ -68,6 +73,7 @@ import { LocalMultiTestView } from './views/LocalMultiTestView.tsx';
 import { MobileJoinView } from './views/MobileJoinView.tsx';
 import { MobileLobbyView } from './views/MobileLobbyView.tsx';
 import { Racing3DTvView } from './views/Racing3DTvView.tsx';
+import { TournamentTvView } from './views/TournamentTvView.tsx';
 import { TriviaTvView } from './views/TriviaTvView.tsx';
 
 type AppView = 'HOME' | 'HOST_LOBBY' | 'MOBILE_JOIN' | 'MOBILE_LOBBY';
@@ -447,6 +453,10 @@ export default function App() {
       setErrorMessage(payload.reason);
     };
 
+    const handleTournamentState = (tournament: TournamentPublicState | null) => {
+      setRoom((prev) => (prev ? { ...prev, tournament } : prev));
+    };
+
     socket.on('connect', handleConnect);
     socket.on('room:state', handleRoomState);
     socket.on('control:snapshot', handleControlSnapshot);
@@ -463,6 +473,7 @@ export default function App() {
     socket.on('draw:strokeStart', handleDrawStrokeStart);
     socket.on('draw:strokeAppend', handleDrawStrokeAppend);
     socket.on('draw:strokeEnd', handleDrawStrokeEnd);
+    socket.on('tournament:state', handleTournamentState);
     socket.on('room:closed', handleRoomClosed);
     socket.on('room:kicked', handleRoomKicked);
     socket.on('session:replaced', handleSessionReplaced);
@@ -488,13 +499,14 @@ export default function App() {
       socket.off('draw:strokeStart', handleDrawStrokeStart);
       socket.off('draw:strokeAppend', handleDrawStrokeAppend);
       socket.off('draw:strokeEnd', handleDrawStrokeEnd);
+      socket.off('tournament:state', handleTournamentState);
       socket.off('room:closed', handleRoomClosed);
       socket.off('room:kicked', handleRoomKicked);
       socket.off('session:replaced', handleSessionReplaced);
     };
   }, [initialJoinCode]);
 
-  const handleCreateRoom = () => {
+  const handleCreateRoom = (openTournament = false) => {
     const socket = getSocket();
     setErrorMessage(null);
     setIsCreatingRoom(true);
@@ -514,6 +526,9 @@ export default function App() {
       setCurrentPlayerId(null);
       setView('HOST_LOBBY');
       clearJoinParamPreservingFlags();
+      if (openTournament) {
+        socket.emit('tournament:openBuilder', {}, () => {});
+      }
     });
   };
 
@@ -1069,6 +1084,80 @@ export default function App() {
     });
   };
 
+  const handleOpenTournamentBuilder = (payload?: {
+    name?: string;
+    gameIds?: string[];
+    scoringMode?: TournamentScoringMode;
+  }) => {
+    const socket = getSocket();
+    socket.emit('tournament:openBuilder', payload ?? {}, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleUpdateTournamentConfig = (payload: {
+    name?: string;
+    gameIds?: string[];
+    scoringMode?: TournamentScoringMode;
+  }) => {
+    const socket = getSocket();
+    socket.emit('tournament:updateConfig', payload, (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleStartTournament = () => {
+    const socket = getSocket();
+    socket.emit('tournament:start', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleNextTournamentGame = () => {
+    const socket = getSocket();
+    socket.emit('tournament:nextGame', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleFinishTournamentEarly = () => {
+    const socket = getSocket();
+    socket.emit('tournament:finishEarly', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
+  const handleCloseTournament = () => {
+    const socket = getSocket();
+    socket.emit('tournament:close', (result) => {
+      if (!result.ok) {
+        setErrorMessage(result.error);
+      } else {
+        setErrorMessage(null);
+      }
+    });
+  };
+
   if (isMultiTestLab) {
     return (
       <LocalMultiTestView
@@ -1169,6 +1258,24 @@ export default function App() {
       );
     }
 
+    if (
+      !room.activeGameId &&
+      room.tournament &&
+      (room.tournament.phase === 'BETWEEN_GAMES' || room.tournament.phase === 'PODIUM')
+    ) {
+      return (
+        <TournamentTvView
+          room={room}
+          tournament={room.tournament}
+          actionError={errorMessage}
+          onNextGame={handleNextTournamentGame}
+          onFinishEarly={handleFinishTournamentEarly}
+          onNewTournament={() => handleOpenTournamentBuilder()}
+          onReturnToLobby={handleCloseTournament}
+        />
+      );
+    }
+
     return (
       <HostLobbyView
         room={room}
@@ -1176,6 +1283,10 @@ export default function App() {
         actionError={errorMessage}
         onSelectGame={handleSelectGame}
         onStartGame={handleStartGame}
+        onOpenTournamentBuilder={handleOpenTournamentBuilder}
+        onUpdateTournamentConfig={handleUpdateTournamentConfig}
+        onStartTournament={handleStartTournament}
+        onCloseTournament={handleCloseTournament}
         onSetControlTestLayout={handleSetControlTestLayout}
         onResetControlTestInputs={handleResetControlTestInputs}
         onSetRoomLock={handleSetRoomLock}
@@ -1314,6 +1425,25 @@ export default function App() {
         );
       }
 
+      if (
+        !room.activeGameId &&
+        room.tournament &&
+        (room.tournament.phase === 'BETWEEN_GAMES' || room.tournament.phase === 'PODIUM')
+      ) {
+        return (
+          <MobileTournamentView
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            tournament={room.tournament}
+            actionError={errorMessage}
+            onNextGame={handleNextTournamentGame}
+            onFinishEarly={handleFinishTournamentEarly}
+            onNewTournament={() => handleOpenTournamentBuilder()}
+            onReturnToLobby={handleCloseTournament}
+          />
+        );
+      }
+
       return (
         <MobileLobbyView
           room={room}
@@ -1323,6 +1453,10 @@ export default function App() {
           onUpdateColor={handleUpdateColor}
           onSelectGame={handleSelectGame}
           onStartGame={handleStartGame}
+          onOpenTournamentBuilder={handleOpenTournamentBuilder}
+          onUpdateTournamentConfig={handleUpdateTournamentConfig}
+          onStartTournament={handleStartTournament}
+          onCloseTournament={handleCloseTournament}
           onSetControlTestLayout={handleSetControlTestLayout}
           onTransferHost={handleTransferHost}
           onKickPlayer={handleKickPlayer}
@@ -1351,7 +1485,8 @@ export default function App() {
 
   return (
     <HomeView
-      onCreateRoom={handleCreateRoom}
+      onCreateRoom={() => handleCreateRoom(false)}
+      onCreateTournamentRoom={() => handleCreateRoom(true)}
       onOpenJoin={handleOpenJoin}
       onOpenMultiTestLab={() => {
         if (typeof window !== 'undefined') {
