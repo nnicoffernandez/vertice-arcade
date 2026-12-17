@@ -70,6 +70,14 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         if (racing3dFrame) {
           socket.emit('racing3d:frame', racing3dFrame);
         }
+        const golf3dFrame = roomManager.getGolf3dFrameForRoom(result.room.code);
+        if (golf3dFrame) {
+          socket.emit('golf3d:frame', golf3dFrame);
+        }
+        const coopFrame = roomManager.getCoopFrameForRoom(result.room.code);
+        if (coopFrame) {
+          socket.emit('coop:frame', coopFrame);
+        }
         const drawCanvas = roomManager.getDrawCanvasSyncForRoom(result.room.code);
         if (drawCanvas) {
           socket.emit('draw:canvasSync', drawCanvas);
@@ -126,6 +134,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         const racing3dFrame = roomManager.getRacing3dFrameForRoom(result.room.code);
         if (racing3dFrame) {
           socket.emit('racing3d:frame', racing3dFrame);
+        }
+        const golf3dFrame = roomManager.getGolf3dFrameForRoom(result.room.code);
+        if (golf3dFrame) {
+          socket.emit('golf3d:frame', golf3dFrame);
         }
         const geoPin = roomManager.getGeoPlayerPinForSocket(socket.id);
         if (geoPin) {
@@ -186,6 +198,10 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
         const racing3dFrame = roomManager.getRacing3dFrameForRoom(result.room.code);
         if (racing3dFrame) {
           socket.emit('racing3d:frame', racing3dFrame);
+        }
+        const golf3dFrame = roomManager.getGolf3dFrameForRoom(result.room.code);
+        if (golf3dFrame) {
+          socket.emit('golf3d:frame', golf3dFrame);
         }
         const geoPin = roomManager.getGeoPlayerPinForSocket(socket.id);
         if (geoPin) {
@@ -257,6 +273,8 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('geo:state', result.room.geo);
       io.to(result.room.code).emit('draw:state', result.room.draw);
       io.to(result.room.code).emit('racing3d:state', result.room.racing3d);
+      io.to(result.room.code).emit('golf3d:state', result.room.golf3d);
+      io.to(result.room.code).emit('coop:state', result.room.coop);
       io.to(result.room.code).emit('tournament:state', result.room.tournament);
     });
 
@@ -274,6 +292,8 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('draw:state', null);
       io.to(result.room.code).emit('draw:privateState', null);
       io.to(result.room.code).emit('racing3d:state', null);
+      io.to(result.room.code).emit('golf3d:state', null);
+      io.to(result.room.code).emit('coop:state', null);
       io.to(result.room.code).emit('tournament:state', null);
       io.to(result.room.code).emit('room:state', result.room);
     });
@@ -468,6 +488,66 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       roomManager.receiveRacing3dInput(socket.id, payload);
     });
 
+    socket.on('golf3d:updateConfig', (payload, callback) => {
+      const result = roomManager.updateGolf3dConfig(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('golf3d:startMatch', (callback) => {
+      const result = roomManager.startGolf3dMatch(socket.id);
+      callback(result);
+    });
+
+    socket.on('golf3d:updateAim', (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      roomManager.updateGolf3dAim(socket.id, payload);
+    });
+
+    socket.on('golf3d:shoot', (payload, callback) => {
+      const result = roomManager.shootGolf3d(socket.id, payload ?? { aimYaw: 0, power: 0.4 });
+      callback(result);
+    });
+
+    socket.on('golf3d:nextPhase', (callback) => {
+      const result = roomManager.nextGolf3dPhase(socket.id);
+      callback(result);
+    });
+
+    socket.on('golf3d:playAgain', (payload, callback) => {
+      const result = roomManager.playGolf3dAgain(socket.id, payload?.keepSettings ?? true);
+      callback(result);
+    });
+
+    socket.on('coop:updateConfig', (payload, callback) => {
+      const result = roomManager.updateCoopConfig(socket.id, payload ?? {});
+      callback(result);
+    });
+
+    socket.on('coop:startMatch', (callback) => {
+      const result = roomManager.startCoopMatch(socket.id);
+      callback(result);
+    });
+
+    socket.on('coop:input', (payload) => {
+      if (!payload || typeof payload !== 'object') return;
+      roomManager.receiveCoopInput(socket.id, payload);
+    });
+
+    socket.on('coop:restartLevel', (callback) => {
+      const result = roomManager.restartCoopLevel(socket.id);
+      callback(result);
+    });
+
+    socket.on('coop:skipLevel', (callback) => {
+      const result = roomManager.skipCoopLevel(socket.id);
+      callback(result);
+    });
+
+    socket.on('coop:playAgain', (payload, callback) => {
+      const result = roomManager.playCoopAgain(socket.id, payload?.keepSettings ?? true);
+      callback(result);
+    });
+
     socket.on('tournament:openBuilder', (payload, callback) => {
       const result = roomManager.openTournamentBuilder(socket.id, payload ?? {});
       if (!result.ok) {
@@ -501,6 +581,8 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('geo:state', result.room.geo);
       io.to(result.room.code).emit('draw:state', result.room.draw);
       io.to(result.room.code).emit('racing3d:state', result.room.racing3d);
+      io.to(result.room.code).emit('golf3d:state', result.room.golf3d);
+      io.to(result.room.code).emit('coop:state', result.room.coop);
     });
 
     socket.on('tournament:nextGame', (callback) => {
@@ -516,6 +598,8 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('geo:state', result.room.geo);
       io.to(result.room.code).emit('draw:state', result.room.draw);
       io.to(result.room.code).emit('racing3d:state', result.room.racing3d);
+      io.to(result.room.code).emit('golf3d:state', result.room.golf3d);
+      io.to(result.room.code).emit('coop:state', result.room.coop);
     });
 
     socket.on('tournament:finishEarly', (callback) => {
@@ -541,6 +625,8 @@ export function registerSocketHandlers(io: ArcadeServer, roomManager: RoomManage
       io.to(result.room.code).emit('draw:state', null);
       io.to(result.room.code).emit('draw:privateState', null);
       io.to(result.room.code).emit('racing3d:state', null);
+      io.to(result.room.code).emit('golf3d:state', null);
+      io.to(result.room.code).emit('coop:state', null);
       io.to(result.room.code).emit('room:state', result.room);
     });
 

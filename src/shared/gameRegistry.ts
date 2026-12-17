@@ -88,6 +88,38 @@ export const GAME_REGISTRY: readonly GameCatalogItem[] = [
     controlSummary: 'Lienzo táctil con colores, grosores, borrador, deshacer/rehacer y cuadro rápido para adivinar.',
     availability: 'PLAYABLE',
   },
+  {
+    id: 'vertice-golf',
+    title: 'Vértice Golf 3D',
+    genre: 'deportes',
+    genreLabel: 'Minigolf 3D Arcade',
+    description:
+      'Minigolf 3D por turnos para 1 a 8 jugadores con 8 mundos temáticos, molinos, cañones, viento, martillos, hielo y rampas con física real.',
+    minPlayers: 1,
+    maxPlayers: 8,
+    durationLabel: '5–12 min por circuito',
+    coverImage: '/src/assets/images/vertice_golf_3d_cover_1797516996325.jpg',
+    accentHex: '#10B981',
+    controlLayout: 'ACTION_COMBAT',
+    controlSummary: 'Puntería táctil continua, barra de potencia de precisión, ayuda de trayectoria y golpe en un toque.',
+    availability: 'PLAYABLE',
+  },
+  {
+    id: 'vertice-coop',
+    title: 'Vértice Co-Op',
+    genre: 'plataformas',
+    genreLabel: 'Plataformas Cooperativas 2D',
+    description:
+      'Aventura cooperativa para 2 a 8 jugadores con 42 niveles únicos en 6 mundos: escaleras humanas, bloques pesados, botones, llaves y puertas compartidas.',
+    minPlayers: 2,
+    maxPlayers: 8,
+    durationLabel: '5–15 min por mundo',
+    coverImage: '/src/assets/images/vertice_coop_2d_cover_1797516996116.jpg',
+    accentHex: '#34D399',
+    controlLayout: 'ACTION_COMBAT',
+    controlSummary: 'Controles táctiles directos de pulgares: izquierda, derecha, salto preciso y ascenso en escaleras.',
+    availability: 'PLAYABLE',
+  },
 ];
 
 export function getGameCatalog(): readonly GameCatalogItem[] {

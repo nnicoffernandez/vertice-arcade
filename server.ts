@@ -74,6 +74,18 @@ async function startServer(): Promise<void> {
     onRacing3dFrameUpdated: (roomCode, frame) => {
       io.to(roomCode).emit('racing3d:frame', frame);
     },
+    onGolf3dStateUpdated: (roomCode, golf3d) => {
+      io.to(roomCode).emit('golf3d:state', golf3d);
+    },
+    onGolf3dFrameUpdated: (roomCode, frame) => {
+      io.to(roomCode).emit('golf3d:frame', frame);
+    },
+    onCoopStateUpdated: (roomCode, coop) => {
+      io.to(roomCode).emit('coop:state', coop);
+    },
+    onCoopFrameUpdated: (roomCode, frame) => {
+      io.to(roomCode).emit('coop:frame', frame);
+    },
     onTournamentStateUpdated: (roomCode, tournament) => {
       io.to(roomCode).emit('tournament:state', tournament);
     },

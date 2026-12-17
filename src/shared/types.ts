@@ -82,8 +82,10 @@ export const PLAYER_COLORS: readonly PlayerColorSlot[] = [
   },
 ] as const;
 
+import type { CoopPublicState } from './coop/types.ts';
 import type { DrawPublicState } from './draw/types.ts';
 import type { GeoPublicState } from './geo/types.ts';
+import type { Golf3DPublicState } from './golf3d/types.ts';
 import type { KartPublicState } from './karts/types.ts';
 import type { Racing3DPublicState } from './racing3d/types.ts';
 import type { TournamentPublicState } from './tournament/types.ts';
@@ -117,6 +119,8 @@ export interface RoomState {
   geo: GeoPublicState | null;
   draw: DrawPublicState | null;
   racing3d: Racing3DPublicState | null;
+  golf3d: Golf3DPublicState | null;
+  coop: CoopPublicState | null;
   tournament: TournamentPublicState | null;
   tvConnected: boolean;
   locked: boolean;

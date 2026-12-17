@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ControlRenderer } from './components/controllers/ControlRenderer.tsx';
+import { CoopGameController } from './components/controllers/CoopGameController.tsx';
 import { DrawGameController } from './components/controllers/DrawGameController.tsx';
 import { GeoGameController } from './components/controllers/GeoGameController.tsx';
+import { Golf3DGameController } from './components/controllers/Golf3DGameController.tsx';
 import { KartsGameController } from './components/controllers/KartsGameController.tsx';
 import { MobileTournamentView } from './components/controllers/MobileTournamentView.tsx';
 import { Racing3DGameController } from './components/controllers/Racing3DGameController.tsx';
@@ -22,6 +24,7 @@ import {
   type ControlInputPayload,
   type PlayerControlSnapshot,
 } from './shared/controlSchemas.ts';
+import type { CoopConfig, CoopFrameState, CoopPublicState } from './shared/coop/types.ts';
 import type {
   DrawCanvasSyncPayload,
   DrawConfig,
@@ -35,6 +38,13 @@ import type {
   DrawStrokeStartPayload,
 } from './shared/draw/types.ts';
 import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from './shared/geo/types.ts';
+import type {
+  Golf3DFrameState,
+  Golf3DPublicState,
+  GolfAimUpdatePayload,
+  GolfConfig,
+  GolfShootPayload,
+} from './shared/golf3d/types.ts';
 import type {
   KartCharacterId,
   KartColorId,
@@ -64,8 +74,10 @@ import type {
 } from './shared/tournament/types.ts';
 import type { TriviaConfig, TriviaPublicState } from './shared/triviaTypes.ts';
 import type { ControlLayoutType, Player, RoomState } from './shared/types.ts';
+import { CoopTvView } from './views/CoopTvView.tsx';
 import { DrawTvView } from './views/DrawTvView.tsx';
 import { GeoTvView } from './views/GeoTvView.tsx';
+import { Golf3DTvView } from './views/Golf3DTvView.tsx';
 import { HomeView } from './views/HomeView.tsx';
 import { HostLobbyView } from './views/HostLobbyView.tsx';
 import { KartsTvView } from './views/KartsTvView.tsx';
@@ -119,6 +131,7 @@ export default function App() {
   const [controlSnapshots, setControlSnapshots] = useState<PlayerControlSnapshot[]>([]);
   const [recoveredGeoPin, setRecoveredGeoPin] = useState<GeoPlayerPinState | null>(null);
   const [drawPrivateState, setDrawPrivateState] = useState<DrawPrivateState | null>(null);
+  const [latestCoopFrame, setLatestCoopFrame] = useState<CoopFrameState | null>(null);
   const socketStatus = useSocketStatus();
 
   const viewRef = useRef<AppView>(view);
@@ -129,6 +142,8 @@ export default function App() {
   const kartsFrameListenersRef = useRef<Set<(frame: KartFrameState) => void>>(new Set());
   const latestRacing3dFrameRef = useRef<Racing3DFrameState | null>(null);
   const racing3dFrameListenersRef = useRef<Set<(frame: Racing3DFrameState) => void>>(new Set());
+  const latestGolf3dFrameRef = useRef<Golf3DFrameState | null>(null);
+  const golf3dFrameListenersRef = useRef<Set<(frame: Golf3DFrameState) => void>>(new Set());
   const latestDrawSyncRef = useRef<DrawCanvasSyncPayload | null>(null);
   const drawCanvasListenersRef = useRef<Set<(evt: DrawCanvasClientEvent) => void>>(new Set());
 
@@ -252,13 +267,21 @@ export default function App() {
       if (!updatedRoom.racing3d || updatedRoom.racing3d.phase === 'GARAGE') {
         latestRacing3dFrameRef.current = null;
       }
+      if (!updatedRoom.golf3d || updatedRoom.golf3d.phase === 'SETUP') {
+        latestGolf3dFrameRef.current = null;
+      }
+      if (!updatedRoom.coop || updatedRoom.coop.phase === 'SETUP') {
+        setLatestCoopFrame(null);
+      }
       if (viewRef.current === 'MOBILE_LOBBY' && playerIdRef.current) {
         const stillExists = updatedRoom.players.some((p) => p.id === playerIdRef.current);
         if (!stillExists) {
           clearPlayerSession(true);
           latestKartsFrameRef.current = null;
           latestRacing3dFrameRef.current = null;
+          latestGolf3dFrameRef.current = null;
           latestDrawSyncRef.current = null;
+          setLatestCoopFrame(null);
           setDrawPrivateState(null);
           setRoom(null);
           setControlSnapshots([]);
@@ -303,6 +326,31 @@ export default function App() {
       for (const listener of racing3dFrameListenersRef.current) {
         listener(frame);
       }
+    };
+
+    const handleGolf3dState = (golf3d: Golf3DPublicState | null) => {
+      if (!golf3d || golf3d.phase === 'SETUP') {
+        latestGolf3dFrameRef.current = null;
+      }
+      setRoom((prev) => (prev ? { ...prev, golf3d } : prev));
+    };
+
+    const handleGolf3dFrame = (frame: Golf3DFrameState) => {
+      latestGolf3dFrameRef.current = frame;
+      for (const listener of golf3dFrameListenersRef.current) {
+        listener(frame);
+      }
+    };
+
+    const handleCoopState = (coop: CoopPublicState | null) => {
+      if (!coop || coop.phase === 'SETUP') {
+        setLatestCoopFrame(null);
+      }
+      setRoom((prev) => (prev ? { ...prev, coop } : prev));
+    };
+
+    const handleCoopFrame = (frame: CoopFrameState) => {
+      setLatestCoopFrame(frame);
     };
 
     const handleGeoState = (geo: GeoPublicState | null) => {
@@ -417,6 +465,7 @@ export default function App() {
       clearTvSession();
       latestKartsFrameRef.current = null;
       latestDrawSyncRef.current = null;
+      setLatestCoopFrame(null);
       setRecoveredGeoPin(null);
       setDrawPrivateState(null);
       setRoom(null);
@@ -430,6 +479,7 @@ export default function App() {
       clearPlayerSession(true);
       latestKartsFrameRef.current = null;
       latestDrawSyncRef.current = null;
+      setLatestCoopFrame(null);
       setRecoveredGeoPin(null);
       setDrawPrivateState(null);
       setRoom(null);
@@ -444,6 +494,7 @@ export default function App() {
       clearTvSession();
       latestKartsFrameRef.current = null;
       latestDrawSyncRef.current = null;
+      setLatestCoopFrame(null);
       setRecoveredGeoPin(null);
       setDrawPrivateState(null);
       setRoom(null);
@@ -465,6 +516,10 @@ export default function App() {
     socket.on('karts:frame', handleKartsFrame);
     socket.on('racing3d:state', handleRacing3dState);
     socket.on('racing3d:frame', handleRacing3dFrame);
+    socket.on('golf3d:state', handleGolf3dState);
+    socket.on('golf3d:frame', handleGolf3dFrame);
+    socket.on('coop:state', handleCoopState);
+    socket.on('coop:frame', handleCoopFrame);
     socket.on('geo:state', handleGeoState);
     socket.on('geo:myPin', handleGeoMyPin);
     socket.on('draw:state', handleDrawState);
@@ -491,6 +546,10 @@ export default function App() {
       socket.off('karts:frame', handleKartsFrame);
       socket.off('racing3d:state', handleRacing3dState);
       socket.off('racing3d:frame', handleRacing3dFrame);
+      socket.off('golf3d:state', handleGolf3dState);
+      socket.off('golf3d:frame', handleGolf3dFrame);
+      socket.off('coop:state', handleCoopState);
+      socket.off('coop:frame', handleCoopFrame);
       socket.off('geo:state', handleGeoState);
       socket.off('geo:myPin', handleGeoMyPin);
       socket.off('draw:state', handleDrawState);
@@ -521,6 +580,7 @@ export default function App() {
       saveTvSession({ roomCode: result.room.code, tvToken: result.tvToken });
       latestKartsFrameRef.current = null;
       latestDrawSyncRef.current = null;
+      setLatestCoopFrame(null);
       setDrawPrivateState(null);
       setRoom(result.room);
       setCurrentPlayerId(null);
@@ -572,6 +632,7 @@ export default function App() {
     socket.emit('room:close');
     clearTvSession();
     latestDrawSyncRef.current = null;
+    setLatestCoopFrame(null);
     setDrawPrivateState(null);
     setRoom(null);
     setControlSnapshots([]);
@@ -586,6 +647,7 @@ export default function App() {
     clearPlayerSession(true);
     latestKartsFrameRef.current = null;
     latestDrawSyncRef.current = null;
+    setLatestCoopFrame(null);
     setDrawPrivateState(null);
     setRoom(null);
     setControlSnapshots([]);
@@ -893,6 +955,92 @@ export default function App() {
   const handleSendRacing3dInput = (payload: Racing3DInputPayload) => {
     const socket = getSocket();
     socket.emit('racing3d:input', payload);
+  };
+
+  const handleUpdateGolf3dConfig = (partial: Partial<GolfConfig>) => {
+    const socket = getSocket();
+    socket.emit('golf3d:updateConfig', partial, (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handleStartGolf3dMatch = () => {
+    const socket = getSocket();
+    socket.emit('golf3d:startMatch', (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handleUpdateGolf3dAim = (payload: GolfAimUpdatePayload) => {
+    const socket = getSocket();
+    socket.emit('golf3d:updateAim', payload);
+  };
+
+  const handleShootGolf3d = (payload: GolfShootPayload) => {
+    const socket = getSocket();
+    socket.emit('golf3d:shoot', payload, (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handleNextGolf3dPhase = () => {
+    const socket = getSocket();
+    socket.emit('golf3d:nextPhase', (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handlePlayGolf3dAgain = (keepSettings: boolean) => {
+    const socket = getSocket();
+    socket.emit('golf3d:playAgain', { keepSettings }, (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handleUpdateCoopConfig = (partial: Partial<CoopConfig>) => {
+    const socket = getSocket();
+    socket.emit('coop:updateConfig', partial, (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handleStartCoopMatch = () => {
+    const socket = getSocket();
+    socket.emit('coop:startMatch', (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handleSendCoopInput = (input: {
+    left: boolean;
+    right: boolean;
+    up: boolean;
+    down: boolean;
+    jump: boolean;
+  }) => {
+    const socket = getSocket();
+    socket.emit('coop:input', input);
+  };
+
+  const handleRestartCoopLevel = () => {
+    const socket = getSocket();
+    socket.emit('coop:restartLevel', (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handleSkipCoopLevel = () => {
+    const socket = getSocket();
+    socket.emit('coop:skipLevel', (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
+  };
+
+  const handlePlayCoopAgain = (keepSettings?: boolean) => {
+    const socket = getSocket();
+    socket.emit('coop:playAgain', { keepSettings }, (result) => {
+      setErrorMessage(result.ok ? null : result.error);
+    });
   };
 
   const handleUpdateGeoConfig = (partial: Partial<GeoConfig>) => {
@@ -1258,6 +1406,35 @@ export default function App() {
       );
     }
 
+    if (room.activeGameId === 'vertice-golf' && room.golf3d) {
+      return (
+        <Golf3DTvView
+          room={room}
+          golf3d={room.golf3d}
+          latestFrameRef={latestGolf3dFrameRef}
+          frameListenerSet={golf3dFrameListenersRef}
+          actionError={errorMessage}
+          onUpdateConfig={handleUpdateGolf3dConfig}
+          onStartMatch={handleStartGolf3dMatch}
+          onNextPhase={handleNextGolf3dPhase}
+          onPlayAgain={handlePlayGolf3dAgain}
+          onReturnToLobby={handleReturnToLobby}
+        />
+      );
+    }
+
+    if (room.activeGameId === 'vertice-coop' && room.coop) {
+      return (
+        <CoopTvView
+          roomCode={room.code}
+          coopState={room.coop}
+          latestFrame={latestCoopFrame}
+          tournament={room.tournament}
+          onExitGame={handleReturnToLobby}
+        />
+      );
+    }
+
     if (
       !room.activeGameId &&
       room.tournament &&
@@ -1400,6 +1577,43 @@ export default function App() {
             onNextPhase={handleNextDrawPhase}
             onPlayAgain={handlePlayDrawAgain}
             onReturnToLobby={handleReturnToLobby}
+          />
+        );
+      }
+
+      if (room.activeGameId === 'vertice-golf' && room.golf3d) {
+        return (
+          <Golf3DGameController
+            roomCode={room.code}
+            currentPlayer={currentPlayer}
+            golf3d={room.golf3d}
+            latestFrameRef={latestGolf3dFrameRef}
+            isConnected={socketStatus === 'connected'}
+            actionError={errorMessage}
+            onUpdateConfig={handleUpdateGolf3dConfig}
+            onStartMatch={handleStartGolf3dMatch}
+            onNextPhase={handleNextGolf3dPhase}
+            onPlayAgain={handlePlayGolf3dAgain}
+            onReturnToLobby={handleReturnToLobby}
+            onUpdateAim={handleUpdateGolf3dAim}
+            onShoot={handleShootGolf3d}
+          />
+        );
+      }
+
+      if (room.activeGameId === 'vertice-coop' && room.coop) {
+        return (
+          <CoopGameController
+            player={currentPlayer}
+            coopState={room.coop}
+            onUpdateConfig={handleUpdateCoopConfig}
+            onStartMatch={handleStartCoopMatch}
+            onSendInput={handleSendCoopInput}
+            onRestartLevel={handleRestartCoopLevel}
+            onSkipLevel={handleSkipCoopLevel}
+            onPlayAgain={handlePlayCoopAgain}
+            onEndTournamentGame={room.tournament ? handleNextTournamentGame : undefined}
+            isTournamentActive={Boolean(room.tournament && room.tournament.phase === 'IN_GAME')}
           />
         );
       }

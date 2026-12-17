@@ -3,6 +3,7 @@ import type {
   ControlInputPayload,
   PlayerControlSnapshot,
 } from '../src/shared/controlSchemas.ts';
+import type { CoopConfig, CoopFrameState, CoopPublicState } from '../src/shared/coop/types.ts';
 import type { ReconnectErrorCode } from '../src/shared/events.ts';
 import { getGameById } from '../src/shared/gameRegistry.ts';
 import type {
@@ -18,6 +19,13 @@ import type {
   DrawStrokeStartPayload,
 } from '../src/shared/draw/types.ts';
 import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from '../src/shared/geo/types.ts';
+import type {
+  Golf3DFrameState,
+  Golf3DPublicState,
+  GolfAimUpdatePayload,
+  GolfConfig,
+  GolfShootPayload,
+} from '../src/shared/golf3d/types.ts';
 import type {
   KartCharacterId,
   KartColorId,
@@ -55,8 +63,10 @@ import {
   type PlayerColorSlot,
   type RoomState,
 } from '../src/shared/types.ts';
+import { CoopMatchEngine, type CoopTimingOptions } from './coopEngine.ts';
 import { DrawMatchEngine, type DrawTimingOptions } from './drawEngine.ts';
 import { GeoMatchEngine, type GeoTimingOptions } from './geoEngine.ts';
+import { Golf3dMatchEngine, type Golf3dTimingOptions } from './golf3dEngine.ts';
 import { KartMatchEngine, type KartsTimingOptions } from './kartsEngine.ts';
 import { Racing3dMatchEngine, type Racing3dTimingOptions } from './racing3dEngine.ts';
 import { getTournamentGameAdapter } from '../src/shared/tournament/scoring.ts';
@@ -90,6 +100,8 @@ interface InternalRoom {
   geoEngine: GeoMatchEngine | null;
   drawEngine: DrawMatchEngine | null;
   racing3dEngine: Racing3dMatchEngine | null;
+  golf3dEngine: Golf3dMatchEngine | null;
+  coopEngine: CoopMatchEngine | null;
   tournamentEngine: TournamentEngine | null;
   players: InternalPlayer[];
   playerDisconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
@@ -104,6 +116,8 @@ export interface RoomManagerOptions {
   geoTimings?: GeoTimingOptions;
   drawTimings?: DrawTimingOptions;
   racing3dTimings?: Racing3dTimingOptions;
+  golf3dTimings?: Golf3dTimingOptions;
+  coopTimings?: CoopTimingOptions;
   onRoomUpdated?: (room: RoomState) => void;
   onControlSnapshotsUpdated?: (roomCode: string, snapshots: PlayerControlSnapshot[]) => void;
   onTriviaStateUpdated?: (roomCode: string, trivia: TriviaPublicState | null) => void;
@@ -118,6 +132,10 @@ export interface RoomManagerOptions {
   onDrawStrokeEnd?: (roomCode: string, payload: DrawStrokeEndBroadcast) => void;
   onRacing3dStateUpdated?: (roomCode: string, racing3d: Racing3DPublicState | null) => void;
   onRacing3dFrameUpdated?: (roomCode: string, frame: Racing3DFrameState) => void;
+  onGolf3dStateUpdated?: (roomCode: string, golf3d: Golf3DPublicState | null) => void;
+  onGolf3dFrameUpdated?: (roomCode: string, frame: Golf3DFrameState) => void;
+  onCoopStateUpdated?: (roomCode: string, coop: CoopPublicState | null) => void;
+  onCoopFrameUpdated?: (roomCode: string, frame: CoopFrameState) => void;
   onTournamentStateUpdated?: (roomCode: string, tournament: TournamentPublicState | null) => void;
   onRoomExpired?: (code: string, playerSocketIds: string[]) => void;
 }
@@ -135,6 +153,8 @@ export class RoomManager {
   private readonly geoTimings?: GeoTimingOptions;
   private readonly drawTimings?: DrawTimingOptions;
   private readonly racing3dTimings?: Racing3dTimingOptions;
+  private readonly golf3dTimings?: Golf3dTimingOptions;
+  private readonly coopTimings?: CoopTimingOptions;
   private readonly onRoomUpdated?: (room: RoomState) => void;
   private readonly onControlSnapshotsUpdated?: (
     roomCode: string,
@@ -161,6 +181,16 @@ export class RoomManager {
     racing3d: Racing3DPublicState | null,
   ) => void;
   private readonly onRacing3dFrameUpdated?: (roomCode: string, frame: Racing3DFrameState) => void;
+  private readonly onGolf3dStateUpdated?: (
+    roomCode: string,
+    golf3d: Golf3DPublicState | null,
+  ) => void;
+  private readonly onGolf3dFrameUpdated?: (roomCode: string, frame: Golf3DFrameState) => void;
+  private readonly onCoopStateUpdated?: (
+    roomCode: string,
+    coop: CoopPublicState | null,
+  ) => void;
+  private readonly onCoopFrameUpdated?: (roomCode: string, frame: CoopFrameState) => void;
   private readonly onTournamentStateUpdated?: (
     roomCode: string,
     tournament: TournamentPublicState | null,
@@ -175,6 +205,8 @@ export class RoomManager {
     this.geoTimings = options.geoTimings;
     this.drawTimings = options.drawTimings;
     this.racing3dTimings = options.racing3dTimings;
+    this.golf3dTimings = options.golf3dTimings;
+    this.coopTimings = options.coopTimings;
     this.onRoomUpdated = options.onRoomUpdated;
     this.onControlSnapshotsUpdated = options.onControlSnapshotsUpdated;
     this.onTriviaStateUpdated = options.onTriviaStateUpdated;
@@ -189,6 +221,10 @@ export class RoomManager {
     this.onDrawStrokeEnd = options.onDrawStrokeEnd;
     this.onRacing3dStateUpdated = options.onRacing3dStateUpdated;
     this.onRacing3dFrameUpdated = options.onRacing3dFrameUpdated;
+    this.onGolf3dStateUpdated = options.onGolf3dStateUpdated;
+    this.onGolf3dFrameUpdated = options.onGolf3dFrameUpdated;
+    this.onCoopStateUpdated = options.onCoopStateUpdated;
+    this.onCoopFrameUpdated = options.onCoopFrameUpdated;
     this.onTournamentStateUpdated = options.onTournamentStateUpdated;
     this.onRoomExpired = options.onRoomExpired;
   }
@@ -223,6 +259,8 @@ export class RoomManager {
       geoEngine: null,
       drawEngine: null,
       racing3dEngine: null,
+      golf3dEngine: null,
+      coopEngine: null,
       tournamentEngine: null,
       players: [],
       playerDisconnectTimers: new Map(),
@@ -1022,6 +1060,74 @@ export class RoomManager {
           this.onRacing3dFrameUpdated?.(room.code, frame);
         },
       });
+    } else if (game.id === 'vertice-golf') {
+      room.golf3dEngine = new Golf3dMatchEngine({
+        players: room.players,
+        timings: this.golf3dTimings,
+        onStateChanged: (golfState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-golf') {
+            return;
+          }
+          if (room.tournamentEngine?.getPhase() === 'IN_GAME') {
+            room.tournamentEngine.setActiveMatchId(golfState.matchId);
+          }
+          room.status = golfState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
+          this.onGolf3dStateUpdated?.(room.code, golfState);
+          if (golfState.phase === 'PODIUM') {
+            for (const p of room.players) {
+              const standing = golfState.standings.find((s) => s.playerId === p.id);
+              if (standing) {
+                p.score = Math.max(50, (9 - standing.rank) * 120);
+              }
+            }
+            if (room.tournamentEngine && room.tournamentEngine.getPhase() === 'IN_GAME') {
+              this.handleTournamentMatchPodium(room, 'vertice-golf');
+              return;
+            }
+            this.onRoomUpdated?.(this.toPublicRoomState(room));
+          }
+        },
+        onFrameTick: (frame) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-golf') {
+            return;
+          }
+          this.onGolf3dFrameUpdated?.(room.code, frame);
+        },
+      });
+    } else if (game.id === 'vertice-coop') {
+      room.coopEngine = new CoopMatchEngine({
+        players: room.players,
+        timings: this.coopTimings,
+        onStateChanged: (coopState) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-coop') {
+            return;
+          }
+          if (room.tournamentEngine?.getPhase() === 'IN_GAME') {
+            room.tournamentEngine.setActiveMatchId(coopState.matchId);
+          }
+          room.status = coopState.phase === 'PODIUM' ? 'RESULTS' : 'IN_GAME';
+          this.onCoopStateUpdated?.(room.code, coopState);
+          if (coopState.phase === 'PODIUM') {
+            for (const p of room.players) {
+              const standing = coopState.standings.find((s) => s.playerId === p.id);
+              if (standing) {
+                p.score = standing.score;
+              }
+            }
+            if (room.tournamentEngine && room.tournamentEngine.getPhase() === 'IN_GAME') {
+              this.handleTournamentMatchPodium(room, 'vertice-coop');
+              return;
+            }
+            this.onRoomUpdated?.(this.toPublicRoomState(room));
+          }
+        },
+        onFrameTick: (frame) => {
+          if (!this.rooms.has(room.code) || room.activeGameId !== 'vertice-coop') {
+            return;
+          }
+          this.onCoopFrameUpdated?.(room.code, frame);
+        },
+      });
     }
   }
 
@@ -1038,6 +1144,8 @@ export class RoomManager {
       geo: room.geoEngine ? room.geoEngine.getPublicState() : null,
       draw: room.drawEngine ? room.drawEngine.getPublicState() : null,
       racing3d: room.racing3dEngine ? room.racing3dEngine.getPublicState() : null,
+      golf3d: room.golf3dEngine ? room.golf3dEngine.getPublicState() : null,
+      coop: room.coopEngine ? room.coopEngine.getPublicState() : null,
     });
     if (!extracted) {
       return;
@@ -1070,6 +1178,8 @@ export class RoomManager {
     this.onGeoStateUpdated?.(room.code, null);
     this.onDrawStateUpdated?.(room.code, null);
     this.onRacing3dStateUpdated?.(room.code, null);
+    this.onGolf3dStateUpdated?.(room.code, null);
+    this.onCoopStateUpdated?.(room.code, null);
     this.onTournamentStateUpdated?.(room.code, tState);
     this.onRoomUpdated?.(this.toPublicRoomState(room));
   }
@@ -1085,6 +1195,10 @@ export class RoomManager {
     room.drawEngine = null;
     room.racing3dEngine?.dispose();
     room.racing3dEngine = null;
+    room.golf3dEngine?.dispose();
+    room.golf3dEngine = null;
+    room.coopEngine?.dispose();
+    room.coopEngine = null;
   }
 
   private syncAllActiveEngines(room: InternalRoom): void {
@@ -1093,6 +1207,8 @@ export class RoomManager {
     room.geoEngine?.syncPlayers(room.players);
     room.drawEngine?.syncPlayers(room.players);
     room.racing3dEngine?.syncPlayers(room.players);
+    room.golf3dEngine?.syncPlayers(room.players);
+    room.coopEngine?.syncPlayers(room.players);
     room.tournamentEngine?.syncPlayers(room.players);
   }
 
@@ -1306,6 +1422,145 @@ export class RoomManager {
   getRacing3dFrameForRoom(code: string): Racing3DFrameState | null {
     const room = this.rooms.get(code.trim().toUpperCase());
     return room?.racing3dEngine ? room.racing3dEngine.getFrameState() : null;
+  }
+
+  updateGolf3dConfig(
+    socketId: string,
+    partial: Partial<GolfConfig>,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-golf' || !auth.room.golf3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Golf 3D no está abierta.' };
+    }
+    return auth.room.golf3dEngine.updateConfig(partial);
+  }
+
+  startGolf3dMatch(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) {
+      return auth;
+    }
+    if (auth.room.activeGameId !== 'vertice-golf' || !auth.room.golf3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Golf 3D no está abierta.' };
+    }
+    return auth.room.golf3dEngine.startMatch();
+  }
+
+  updateGolf3dAim(socketId: string, payload: GolfAimUpdatePayload): void {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) return;
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-golf' || !room.golf3dEngine) return;
+    room.golf3dEngine.updateAim(player.id, payload);
+  }
+
+  shootGolf3d(
+    socketId: string,
+    payload: GolfShootPayload,
+  ): { ok: true } | { ok: false; error: string } {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) return context;
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-golf' || !room.golf3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Golf 3D no está abierta.' };
+    }
+    return room.golf3dEngine.shoot(player.id, payload);
+  }
+
+  nextGolf3dPhase(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) return auth;
+    if (auth.room.activeGameId !== 'vertice-golf' || !auth.room.golf3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Golf 3D no está abierta.' };
+    }
+    return auth.room.golf3dEngine.nextPhaseByHost();
+  }
+
+  playGolf3dAgain(
+    socketId: string,
+    keepSettings = true,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) return auth;
+    if (auth.room.activeGameId !== 'vertice-golf' || !auth.room.golf3dEngine) {
+      return { ok: false, error: 'La partida de Vértice Golf 3D no está abierta.' };
+    }
+    return auth.room.golf3dEngine.playAgain(keepSettings);
+  }
+
+  getGolf3dFrameForRoom(code: string): Golf3DFrameState | null {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    return room?.golf3dEngine ? room.golf3dEngine.getFrameState() : null;
+  }
+
+  updateCoopConfig(
+    socketId: string,
+    partial: Partial<CoopConfig>,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) return auth;
+    if (auth.room.activeGameId !== 'vertice-coop' || !auth.room.coopEngine) {
+      return { ok: false, error: 'La partida de Vértice Co-Op no está abierta.' };
+    }
+    return auth.room.coopEngine.updateConfig(partial);
+  }
+
+  startCoopMatch(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) return auth;
+    if (auth.room.activeGameId !== 'vertice-coop' || !auth.room.coopEngine) {
+      return { ok: false, error: 'La partida de Vértice Co-Op no está abierta.' };
+    }
+    return auth.room.coopEngine.startMatch();
+  }
+
+  receiveCoopInput(
+    socketId: string,
+    payload: { left: boolean; right: boolean; up: boolean; down: boolean; jump: boolean },
+  ): void {
+    const context = this.getPlayerContext(socketId);
+    if (!context.ok) return;
+    const { room, player } = context;
+    if (room.activeGameId !== 'vertice-coop' || !room.coopEngine) return;
+    room.coopEngine.setInput(player.id, payload);
+  }
+
+  restartCoopLevel(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) return auth;
+    if (auth.room.activeGameId !== 'vertice-coop' || !auth.room.coopEngine) {
+      return { ok: false, error: 'La partida de Vértice Co-Op no está abierta.' };
+    }
+    return auth.room.coopEngine.restartLevel();
+  }
+
+  skipCoopLevel(socketId: string): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) return auth;
+    if (auth.room.activeGameId !== 'vertice-coop' || !auth.room.coopEngine) {
+      return { ok: false, error: 'La partida de Vértice Co-Op no está abierta.' };
+    }
+    return auth.room.coopEngine.skipLevelByHost();
+  }
+
+  playCoopAgain(
+    socketId: string,
+    keepSettings = true,
+  ): { ok: true } | { ok: false; error: string } {
+    const auth = this.authorizeHostControl(socketId);
+    if (!auth.ok) return auth;
+    if (auth.room.activeGameId !== 'vertice-coop' || !auth.room.coopEngine) {
+      return { ok: false, error: 'La partida de Vértice Co-Op no está abierta.' };
+    }
+    return auth.room.coopEngine.playAgain(keepSettings);
+  }
+
+  getCoopFrameForRoom(code: string): CoopFrameState | null {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    return room?.coopEngine ? room.coopEngine.getFrameState() : null;
   }
 
   updateGeoConfig(
@@ -2182,6 +2437,11 @@ export class RoomManager {
     };
   }
 
+  getPublicRoomByCode(code: string): RoomState | null {
+    const room = this.rooms.get(code.trim().toUpperCase());
+    return room ? this.toPublicRoomState(room) : null;
+  }
+
   private toPublicRoomState(room: InternalRoom): RoomState {
     return {
       code: room.code,
@@ -2195,6 +2455,8 @@ export class RoomManager {
       geo: room.geoEngine ? room.geoEngine.getPublicState() : null,
       draw: room.drawEngine ? room.drawEngine.getPublicState() : null,
       racing3d: room.racing3dEngine ? room.racing3dEngine.getPublicState() : null,
+      golf3d: room.golf3dEngine ? room.golf3dEngine.getPublicState() : null,
+      coop: room.coopEngine ? room.coopEngine.getPublicState() : null,
       tournament: room.tournamentEngine ? room.tournamentEngine.getPublicState() : null,
       tvConnected: room.tvConnected,
       locked: room.locked,

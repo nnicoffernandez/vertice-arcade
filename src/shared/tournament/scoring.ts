@@ -1,5 +1,7 @@
+import type { CoopPublicState } from '../coop/types.ts';
 import type { DrawPublicState } from '../draw/types.ts';
 import type { GeoPublicState } from '../geo/types.ts';
+import type { Golf3DPublicState } from '../golf3d/types.ts';
 import type { KartPublicState } from '../karts/types.ts';
 import type { Racing3DPublicState } from '../racing3d/types.ts';
 import type { TriviaPublicState } from '../triviaTypes.ts';
@@ -15,6 +17,8 @@ export interface TournamentRoomGamesSnapshot {
   geo: GeoPublicState | null;
   draw: DrawPublicState | null;
   racing3d: Racing3DPublicState | null;
+  golf3d: Golf3DPublicState | null;
+  coop: CoopPublicState | null;
 }
 
 export interface TournamentGameAdapter {
@@ -190,6 +194,50 @@ registerTournamentGameAdapter({
         rawScore: row.score,
         finished: true,
         statLabel: `${row.score.toLocaleString('es-AR')} pts · ${row.wordsGuessed} aciertos`,
+      })),
+    };
+  },
+});
+
+registerTournamentGameAdapter({
+  gameId: 'vertice-golf',
+  scoreType: 'race-rank',
+  summaryRule: 'Por posición final según menor cantidad de golpes totales.',
+  extractFromRoomState: (room) => {
+    const state = room.golf3d;
+    if (!state || state.phase !== 'PODIUM') {
+      return null;
+    }
+    return {
+      matchId: state.matchId,
+      entries: state.standings.map((row) => ({
+        playerId: row.playerId,
+        rank: row.rank,
+        rawScore: row.totalStrokes,
+        finished: true,
+        statLabel: `${row.totalStrokes} golpes (${row.relativeToPar === 0 ? 'E' : row.relativeToPar > 0 ? `+${row.relativeToPar}` : row.relativeToPar})`,
+      })),
+    };
+  },
+});
+
+registerTournamentGameAdapter({
+  gameId: 'vertice-coop',
+  scoreType: 'points',
+  summaryRule: 'Por niveles superados en equipo y contribución cooperativa (llaves y puertas).',
+  extractFromRoomState: (room) => {
+    const state = room.coop;
+    if (!state || state.phase !== 'PODIUM') {
+      return null;
+    }
+    return {
+      matchId: state.matchId,
+      entries: state.standings.map((row) => ({
+        playerId: row.playerId,
+        rank: row.rank,
+        rawScore: row.score,
+        finished: true,
+        statLabel: `${row.levelsCleared} niveles · ${row.keysCollected} llaves`,
       })),
     };
   },

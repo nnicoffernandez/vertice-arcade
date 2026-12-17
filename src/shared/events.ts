@@ -2,6 +2,7 @@ import type {
   ControlInputPayload,
   PlayerControlSnapshot,
 } from './controlSchemas.ts';
+import type { CoopConfig, CoopFrameState, CoopPublicState } from './coop/types.ts';
 import type {
   DrawCanvasActionPayload,
   DrawCanvasSyncPayload,
@@ -16,6 +17,13 @@ import type {
   DrawStrokeStartPayload,
 } from './draw/types.ts';
 import type { GeoConfig, GeoPlayerPinState, GeoPublicState } from './geo/types.ts';
+import type {
+  Golf3DFrameState,
+  Golf3DPublicState,
+  GolfAimUpdatePayload,
+  GolfConfig,
+  GolfShootPayload,
+} from './golf3d/types.ts';
 import type {
   KartCharacterId,
   KartColorId,
@@ -242,6 +250,39 @@ export interface ClientToServerEvents {
     callback: (result: ActionResult) => void,
   ) => void;
   'racing3d:input': (payload: Racing3DInputPayload) => void;
+  'golf3d:updateConfig': (
+    payload: Partial<GolfConfig>,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'golf3d:startMatch': (callback: (result: ActionResult) => void) => void;
+  'golf3d:updateAim': (payload: GolfAimUpdatePayload) => void;
+  'golf3d:shoot': (
+    payload: GolfShootPayload,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'golf3d:nextPhase': (callback: (result: ActionResult) => void) => void;
+  'golf3d:playAgain': (
+    payload: { keepSettings?: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'coop:updateConfig': (
+    payload: Partial<CoopConfig>,
+    callback: (result: ActionResult) => void,
+  ) => void;
+  'coop:startMatch': (callback: (result: ActionResult) => void) => void;
+  'coop:input': (payload: {
+    left: boolean;
+    right: boolean;
+    up: boolean;
+    down: boolean;
+    jump: boolean;
+  }) => void;
+  'coop:restartLevel': (callback: (result: ActionResult) => void) => void;
+  'coop:skipLevel': (callback: (result: ActionResult) => void) => void;
+  'coop:playAgain': (
+    payload: { keepSettings?: boolean },
+    callback: (result: ActionResult) => void,
+  ) => void;
   'tournament:openBuilder': (
     payload: { name?: string; gameIds?: string[]; scoringMode?: TournamentScoringMode },
     callback: (result: ActionResult) => void,
@@ -276,5 +317,9 @@ export interface ServerToClientEvents {
   'draw:strokeEnd': (payload: DrawStrokeEndBroadcast) => void;
   'racing3d:state': (racing3d: Racing3DPublicState | null) => void;
   'racing3d:frame': (frame: Racing3DFrameState) => void;
+  'golf3d:state': (golf3d: Golf3DPublicState | null) => void;
+  'golf3d:frame': (frame: Golf3DFrameState) => void;
+  'coop:state': (coop: CoopPublicState | null) => void;
+  'coop:frame': (frame: CoopFrameState) => void;
   'tournament:state': (tournament: TournamentPublicState | null) => void;
 }
